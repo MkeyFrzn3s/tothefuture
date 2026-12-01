@@ -304,6 +304,34 @@ private slots:
         QCOMPARE(fastBackend.orbitStreak(), 0);
         QCOMPARE(fastBackend.bonusMultiplier(), prevMult + 1);
         QVERIFY(fastBackend.score() >= beforeOverdrive + 250000);
+        QVERIFY(fastBackend.speedArrowTimer() > 2.0);
+        QVERIFY(fastBackend.lastShotMph() >= 88);
+    }
+
+    void timeCircuitSequenceComboAwardsMegaBonus() {
+        QTemporaryDir dir;
+        Backend backend(dir.filePath("seq.json"), dir.path(), false);
+        backend.startGame();
+        QCOMPARE(backend.sequenceStep(), 0);
+
+        // Step 1: Left Orbit arms Cybertruck Ramp next!
+        backend.handlePhysicsEvent({PhysicsEventType::LeftOrbitPass, 0, 48, 220, 780.0});
+        QCOMPARE(backend.sequenceStep(), 1);
+        QVERIFY(backend.sequenceTimer() > 15.0);
+
+        // Step 2: Cybertruck Ramp arms Time Portal Ramp next!
+        backend.handlePhysicsEvent({PhysicsEventType::CybertruckRampShot, 0, 96, 378, 860.0});
+        QCOMPARE(backend.sequenceStep(), 2);
+
+        // Step 3: Time Portal Ramp completes the 3-step Time Sequence (+250k + table/bonus multipliers)!
+        const int prevTableMult = backend.playfieldMultiplier();
+        const int prevBonusMult = backend.bonusMultiplier();
+        const double beforeSeq = backend.score();
+        backend.handlePhysicsEvent({PhysicsEventType::TimePortalRampShot, 1, 404, 354, 940.0});
+        QCOMPARE(backend.sequenceStep(), 0);
+        QCOMPARE(backend.playfieldMultiplier(), prevTableMult + 1);
+        QCOMPARE(backend.bonusMultiplier(), prevBonusMult + 1);
+        QVERIFY(backend.score() >= beforeSeq + 300000);
     }
 
     void physicsInlaneSlidesSmoothlyWithoutSticking() {

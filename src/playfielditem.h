@@ -44,6 +44,7 @@ private:
     void drawTimeSectorStatic(QPainter *p, const QColor &accent, const QColor &cyan, const QString &era) const;
     void drawStaticRailsAndPosts(QPainter *p, const QColor &accent) const;
     void drawCybertruckOverlay(QPainter *p, const QColor &accent, const QColor &cyan, int speedMph) const;
+    void drawSequenceAndSpeedArrows(QPainter *p, const QColor &accent, const QColor &cyan) const;
     void drawFluxCore(QPainter *p, const QColor &accent, const QColor &cyan) const;
     void drawHabitrail(QPainter *p, const QVector<QPointF> &pts, const QColor &railTint,
                        const QColor &glowColor, double glow) const;

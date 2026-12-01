@@ -615,18 +615,34 @@ void PlayfieldItem::drawBallChannels(QPainter *p, const QColor &accent, const QC
         drawPhysicalTrack(archPts, 17.5, cyan);
     }
 
-    // 3. Top F-L-X Rollover milled pockets.
-    for (double lx : {201.0, 255.0, 309.0}) {
-        QRectF groove(lx - 21.0, 94.0, 42.0, 68.0);
-        QLinearGradient lg(groove.left(), 0, groove.right(), 0);
-        lg.setColorAt(0.0, QColor(0, 0, 0, 68));
-        lg.setColorAt(0.25, QColor(220, 240, 255, 22));
-        lg.setColorAt(0.5, QColor(255, 255, 255, 16));
-        lg.setColorAt(0.75, QColor(220, 240, 255, 22));
-        lg.setColorAt(1.0, QColor(0, 0, 0, 68));
-        p->setBrush(lg);
-        p->setPen(Qt::NoPen);
-        p->drawRoundedRect(groove, 12.0, 12.0);
+    // 3. Top F-L-X Arcade Rollover curved dome channels (gracefully following the upper arch!).
+    {
+        const QPointF laneCenters[3] = {{201.0, 130.0}, {255.0, 124.0}, {309.0, 130.0}};
+        for (int i = 0; i < 3; ++i) {
+            const double cx = laneCenters[i].x();
+            const double topY = (i == 1) ? 88.0 : 96.0;
+            QPainterPath pocket;
+            pocket.addRoundedRect(QRectF(cx - 21.0, topY, 42.0, 68.0), 18.0, 18.0);
+            QLinearGradient lg(cx - 21.0, 0.0, cx + 21.0, 0.0);
+            lg.setColorAt(0.0, QColor(0, 0, 0, 72));
+            lg.setColorAt(0.28, QColor(215, 238, 255, 24));
+            lg.setColorAt(0.5, QColor(255, 255, 255, 18));
+            lg.setColorAt(0.72, QColor(215, 238, 255, 24));
+            lg.setColorAt(1.0, QColor(0, 0, 0, 72));
+            p->setBrush(lg);
+            p->setPen(Qt::NoPen);
+            p->drawPath(pocket);
+        }
+
+        // Elegant curved arcade inner-arch chrome guide band sweeping above the F-L-X lanes.
+        QPainterPath domeTrim;
+        domeTrim.arcMoveTo(QRectF(271.0 - 208.0, 240.0 - 182.0, 416.0, 364.0), 140.0);
+        domeTrim.arcTo(QRectF(271.0 - 208.0, 240.0 - 182.0, 416.0, 364.0), 140.0, -100.0);
+        p->setBrush(Qt::NoBrush);
+        p->setPen(QPen(QColor(180, 225, 255, 48), 5.0, Qt::SolidLine, Qt::RoundCap));
+        p->drawPath(domeTrim);
+        p->setPen(QPen(QColor(255, 255, 255, 95), 1.2, Qt::SolidLine, Qt::RoundCap));
+        p->drawPath(domeTrim);
     }
 
     // 4. Upper-Right Flipper feed channel & Lower Left/Right Inlane + Outlane recessed tracks.
@@ -953,20 +969,34 @@ void PlayfieldItem::drawHabitrail(QPainter *p, const QVector<QPointF> &rawPts, c
     if (rawPts.size() < 2)
         return;
 
-    // Sculpted transparent crystal-glass ramp chute (smooth Catmull-Rom curve,
-    // clear glass body, refracted frosted-glass edges, and curved white glass sheen —
-    // zero ladder cross-rungs and zero opaque fills).
+    // 3D Elevated Molded Crystal-Glass Pinball Ramp hovering cleanly OVER the
+    // normal playfield desk:
+    //  - Height-varying separated cast shadow on the playfield deck below
+    //  - Machined stainless-steel riser stanchion posts bolted to the playfield
+    //  - Clear Lexan/glass U-channel floor with caustic light-refraction band
+    //  - Raised vertical translucent glass sidewalls (base edge + lifted top rim)
+    //  - Illuminated overhead acrylic optical gate arches along the ramp!
     const auto pts = smoothSpline(rawPts, 10);
-    const double halfTrack = 10.5;
-    QVector<QPointF> leftPts, rightPts, sheenPts;
-    leftPts.reserve(pts.size());
-    rightPts.reserve(pts.size());
-    sheenPts.reserve(pts.size());
+    const int n = pts.size();
+    const double halfTrack = 11.0;
 
-    QPainterPath centerPath, leftRail, rightRail, sheenPath;
-    for (int i = 0; i < pts.size(); ++i) {
+    QVector<QPointF> shadowPts, leftBase, rightBase, leftTop, rightTop, sheenPts, normals;
+    shadowPts.reserve(n);
+    leftBase.reserve(n);
+    rightBase.reserve(n);
+    leftTop.reserve(n);
+    rightTop.reserve(n);
+    sheenPts.reserve(n);
+    normals.reserve(n);
+
+    QPainterPath shadowPath, leftBasePath, rightBasePath, leftTopPath, rightTopPath, sheenPath;
+    for (int i = 0; i < n; ++i) {
+        const double u = static_cast<double>(i) / std::max(1, n - 1);
+        // Smooth arch elevation profile: 0 at playfield entry/exit, 1.0 at high bridge.
+        const double elev = std::sin(u * M_PI);
+
         const QPointF prev = pts[std::max(0, i - 1)];
-        const QPointF next = pts[std::min(static_cast<int>(pts.size()) - 1, i + 1)];
+        const QPointF next = pts[std::min(n - 1, i + 1)];
         double tx = next.x() - prev.x();
         double ty = next.y() - prev.y();
         const double len = std::hypot(tx, ty);
@@ -976,59 +1006,153 @@ void PlayfieldItem::drawHabitrail(QPainter *p, const QVector<QPointF> &rawPts, c
         }
         const double nx = -ty;
         const double ny = tx;
-        leftPts.append({pts[i].x() + nx * halfTrack, pts[i].y() + ny * halfTrack});
-        rightPts.append({pts[i].x() - nx * halfTrack, pts[i].y() - ny * halfTrack});
-        sheenPts.append({pts[i].x() + nx * (halfTrack * 0.42), pts[i].y() + ny * (halfTrack * 0.42)});
+        normals.append({nx, ny});
+
+        // Perspective shadow detaches down-right as the glass ramp rises over the desk!
+        const QPointF sh(pts[i].x() + 3.0 + 13.0 * elev, pts[i].y() + 4.0 + 19.0 * elev);
+        shadowPts.append(sh);
+
+        const double wallLiftY = -4.2 * elev;
+        const QPointF lb(pts[i].x() + nx * halfTrack, pts[i].y() + ny * halfTrack);
+        const QPointF rb(pts[i].x() - nx * halfTrack, pts[i].y() - ny * halfTrack);
+        const QPointF lt(lb.x(), lb.y() + wallLiftY);
+        const QPointF rt(rb.x(), rb.y() + wallLiftY);
+        const QPointF sp(pts[i].x() + nx * (halfTrack * 0.34), pts[i].y() + ny * (halfTrack * 0.34) + wallLiftY * 0.35);
+
+        leftBase.append(lb);
+        rightBase.append(rb);
+        leftTop.append(lt);
+        rightTop.append(rt);
+        sheenPts.append(sp);
+
         if (i == 0) {
-            centerPath.moveTo(pts[i]);
-            leftRail.moveTo(leftPts[i]);
-            rightRail.moveTo(rightPts[i]);
-            sheenPath.moveTo(sheenPts[i]);
+            shadowPath.moveTo(sh);
+            leftBasePath.moveTo(lb);
+            rightBasePath.moveTo(rb);
+            leftTopPath.moveTo(lt);
+            rightTopPath.moveTo(rt);
+            sheenPath.moveTo(sp);
         } else {
-            centerPath.lineTo(pts[i]);
-            leftRail.lineTo(leftPts[i]);
-            rightRail.lineTo(rightPts[i]);
-            sheenPath.lineTo(sheenPts[i]);
+            shadowPath.lineTo(sh);
+            leftBasePath.lineTo(lb);
+            rightBasePath.lineTo(rb);
+            leftTopPath.lineTo(lt);
+            rightTopPath.lineTo(rt);
+            sheenPath.lineTo(sp);
         }
     }
 
     p->save();
+
+    // 1. Detached soft translucent cast shadow on the playfield deck below!
     p->setBrush(Qt::NoBrush);
+    p->setPen(QPen(QColor(0, 0, 0, 62), 24.0, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    p->drawPath(shadowPath);
+    p->setPen(QPen(QColor(0, 0, 0, 38), 32.0, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    p->drawPath(shadowPath);
 
-    // 1. Soft translucent glass shadow hovering above the playfield.
-    p->save();
-    p->translate(6.0, 10.0);
-    p->setPen(QPen(QColor(0, 0, 0, 56), 23.0, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
-    p->drawPath(centerPath);
-    p->restore();
+    // 2. Machined stainless-steel riser stanchion posts bolted to the playfield deck,
+    //    physically holding the clear glass ramp high above the table!
+    for (double frac : {0.26, 0.50, 0.74}) {
+        const int idx = qBound(1, static_cast<int>(std::round(frac * (n - 1))), n - 2);
+        const QPointF deckFoot = shadowPts[idx];
+        const QPointF rampUnder = pts[idx];
+        // Deck mounting flange & screw.
+        p->setBrush(QColor("#1a2230"));
+        p->setPen(QPen(QColor("#8aa0bc"), 1.0));
+        p->drawEllipse(deckFoot, 4.6, 4.6);
+        // Brushed chrome vertical riser column connecting deck to glass ramp underside.
+        p->setPen(QPen(QColor("#0a0e16"), 5.0, Qt::SolidLine, Qt::RoundCap));
+        p->drawLine(deckFoot, rampUnder);
+        p->setPen(QPen(QColor("#a8bdd6"), 2.6, Qt::SolidLine, Qt::RoundCap));
+        p->drawLine(deckFoot, rampUnder);
+        p->setPen(QPen(QColor("#ffffff"), 0.9, Qt::SolidLine, Qt::RoundCap));
+        p->drawLine(deckFoot, rampUnder);
+        // Stainless underside support cradle clamping the glass trough.
+        const QPointF nm = normals[idx];
+        const QPointF cA(rampUnder.x() + nm.x() * (halfTrack + 1.0), rampUnder.y() + nm.y() * (halfTrack + 1.0));
+        const QPointF cB(rampUnder.x() - nm.x() * (halfTrack + 1.0), rampUnder.y() - nm.y() * (halfTrack + 1.0));
+        p->setPen(QPen(QColor("#7e94b0"), 3.2, Qt::SolidLine, Qt::RoundCap));
+        p->drawLine(cA, cB);
+    }
 
-    // 2. Crystal-clear glass chute interior (swept ribbon polygon for zero stroke artifacts).
+    // 3. Crystal-clear glass floor interior (artwork remains richly visible right through the glass!).
     const QPolygonF glassRibbon = buildRibbonPolygon(pts, halfTrack);
-    QColor glassBody = glow > 0.1 ? glowColor : QColor(210, 238, 255);
-    glassBody.setAlphaF(0.11 + 0.22 * glow);
+    QColor glassBody = glow > 0.12 ? glowColor : QColor(200, 236, 255);
+    glassBody.setAlphaF(0.13 + 0.20 * glow);
     p->setPen(Qt::NoPen);
     p->setBrush(glassBody);
     p->drawPolygon(glassRibbon);
 
-    // 3. Soft glossy light-refraction band curving smoothly inside the clear glass.
+    // Curved specular glass-refraction band gliding down the transparent chute floor.
     p->setBrush(Qt::NoBrush);
-    p->setPen(QPen(QColor(255, 255, 255, static_cast<int>(28 + 45 * glow)), 5.0,
+    p->setPen(QPen(QColor(255, 255, 255, static_cast<int>(38 + 52 * glow)), 5.2,
                    Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
     p->drawPath(sheenPath);
 
-    // 4. Translucent refracted glass sidewalls (soft tinted bloom + frosted rim + white glint).
-    QColor edgeBloom = glow > 0.1 ? glowColor : railTint;
-    edgeBloom.setAlphaF(0.28 + 0.45 * glow);
-    QColor edgeGlass = glow > 0.1 ? glowColor.lighter(125) : railTint;
-    edgeGlass.setAlphaF(0.55 + 0.40 * glow);
-    for (const auto &rail : {leftRail, rightRail}) {
-        p->setPen(QPen(edgeBloom, 5.4, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
-        p->drawPath(rail);
-        p->setPen(QPen(edgeGlass, 2.2, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
-        p->drawPath(rail);
-        p->setPen(QPen(QColor(255, 255, 255, 225), 0.9, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
-        p->drawPath(rail);
+    // 4. Raised 3D vertical translucent glass sidewalls (polygon strip between base edge & lifted top rim!).
+    auto drawGlassSidewall = [&](const QVector<QPointF> &base, const QVector<QPointF> &top,
+                                 const QPainterPath &baseP, const QPainterPath &topP) {
+        QPolygonF pane;
+        pane.reserve(n * 2);
+        for (int i = 0; i < n; ++i)
+            pane << base[i];
+        for (int i = n - 1; i >= 0; --i)
+            pane << top[i];
+        QColor paneCol = glow > 0.12 ? glowColor : QColor(195, 234, 255);
+        paneCol.setAlphaF(0.18 + 0.22 * glow);
+        p->setPen(Qt::NoPen);
+        p->setBrush(paneCol);
+        p->drawPolygon(pane);
+
+        // Lower refracted glass base seam.
+        QColor baseCol = glow > 0.12 ? glowColor : railTint;
+        baseCol.setAlphaF(0.38 + 0.35 * glow);
+        p->setBrush(Qt::NoBrush);
+        p->setPen(QPen(baseCol, 2.0, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        p->drawPath(baseP);
+
+        // Elevated polished top acrylic rim catching bright specular glare!
+        QColor rimBloom = glow > 0.12 ? glowColor : railTint;
+        rimBloom.setAlphaF(0.32 + 0.45 * glow);
+        p->setPen(QPen(rimBloom, 4.8, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        p->drawPath(topP);
+        QColor rimCore = glow > 0.12 ? glowColor.lighter(130) : QColor("#dcf0ff");
+        rimCore.setAlphaF(0.72 + 0.25 * glow);
+        p->setPen(QPen(rimCore, 1.9, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        p->drawPath(topP);
+        p->setPen(QPen(QColor(255, 255, 255, 240), 0.9, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        p->drawPath(topP);
+    };
+
+    drawGlassSidewall(leftBase, leftTop, leftBasePath, leftTopPath);
+    drawGlassSidewall(rightBase, rightTop, rightBasePath, rightTopPath);
+
+    // 5. Overhead illuminated optical speed-gate arches bridging across the elevated glass chute!
+    for (double frac : {0.34, 0.64}) {
+        const int idx = qBound(2, static_cast<int>(std::round(frac * (n - 1))), n - 3);
+        const QPointF pL = leftTop[idx];
+        const QPointF pR = rightTop[idx];
+        const QPointF mid = (pL + pR) * 0.5 + QPointF(0.0, -7.5);
+        QPainterPath gateArch;
+        gateArch.moveTo(pL);
+        gateArch.quadTo(mid, pR);
+
+        QColor gateGlow = glow > 0.12 ? glowColor : railTint;
+        gateGlow.setAlphaF(0.45 + 0.50 * glow);
+        p->setBrush(Qt::NoBrush);
+        p->setPen(QPen(gateGlow, 5.2, Qt::SolidLine, Qt::RoundCap));
+        p->drawPath(gateArch);
+        p->setPen(QPen(QColor("#eaf5ff"), 1.8, Qt::SolidLine, Qt::RoundCap));
+        p->drawPath(gateArch);
+
+        // Twin glowing optical sensor diodes on each side of the glass arch!
+        p->setBrush(glow > 0.12 ? QColor("#ffffff") : glowColor);
+        p->setPen(QPen(QColor("#0a0e16"), 0.8));
+        p->drawEllipse(pL, 2.4, 2.4);
+        p->drawEllipse(pR, 2.4, 2.4);
     }
+
     p->restore();
 }
 
@@ -1064,8 +1188,17 @@ void PlayfieldItem::drawStaticRailsAndPosts(QPainter *p, const QColor &accent) c
             (w.a == QPointF(486, 842) && w.b == QPointF(350, 938)) ||
             (w.a == QPointF(350, 938) && w.b == QPointF(322, 996)))
             return true;
-        // Top F-L-X rollover divider fins (rendered as sculpted molded acrylic lane fins below!).
-        if (std::abs(w.a.x() - w.b.x()) < 0.5 && w.b.y() == 160.0 && w.a.y() >= 90.0 && w.a.y() <= 105.0)
+        // Top F-L-X curved arcade rollover divider fins (rendered as sculpted molded acrylic fins below!).
+        if ((w.a == QPointF(164, 104) && w.b == QPointF(174, 122)) ||
+            (w.a == QPointF(174, 122) && w.b == QPointF(174, 162)) ||
+            (w.a == QPointF(228, 90)  && w.b == QPointF(228, 158)) ||
+            (w.a == QPointF(282, 90)  && w.b == QPointF(282, 158)) ||
+            (w.a == QPointF(346, 104) && w.b == QPointF(336, 122)) ||
+            (w.a == QPointF(336, 122) && w.b == QPointF(336, 162)))
+            return true;
+        // Side rubber outlane deflectors (rendered as molded silicone rubber bumpers below!).
+        if ((w.a == QPointF(18, 650) && w.b == QPointF(30, 682)) ||
+            (w.a == QPointF(486, 646) && w.b == QPointF(472, 678)))
             return true;
         return false;
     };
@@ -1153,28 +1286,60 @@ void PlayfieldItem::drawStaticRailsAndPosts(QPainter *p, const QColor &accent) c
         p->drawPath(path);
     }
 
-    // Sculpted translucent polycarbonate F-L-X rollover lane divider fins (just like real Williams/Stern lane guides!).
-    const double finX[4] = {174.0, 228.0, 282.0, 336.0};
-    for (int i = 0; i < 4; ++i) {
-        const double topY = (i == 0 || i == 3) ? 102.0 : 92.0;
-        const QRectF fin(finX[i] - 5.5, topY - 4.0, 11.0, 160.0 - topY + 8.0);
-        // Cast shadow.
-        p->setBrush(QColor(0, 0, 0, 130));
-        p->setPen(Qt::NoPen);
-        p->drawRoundedRect(fin.translated(2.0, 3.0), 5.5, 5.5);
+    // Sculpted curved translucent arcade F-L-X rollover lane divider fins!
+    auto drawCurvedArcadeFin = [&](const QPainterPath &finPath, QPointF pTop, QPointF pBot) {
+        p->save();
+        p->translate(2.0, 3.0);
+        p->setBrush(Qt::NoBrush);
+        p->setPen(QPen(QColor(0, 0, 0, 140), 12.5, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        p->drawPath(finPath);
+        p->restore();
 
-        // Molded glowing translucent acrylic fin body.
-        QLinearGradient fg(fin.left(), 0.0, fin.right(), 0.0);
-        fg.setColorAt(0.0, QColor("#2a354a"));
-        fg.setColorAt(0.35, accent.lighter(115));
-        fg.setColorAt(0.65, QColor("#eef6ff"));
-        fg.setColorAt(1.0, QColor("#1c2434"));
-        p->setBrush(fg);
-        p->setPen(QPen(QColor("#0a0e16"), 1.3));
-        p->drawRoundedRect(fin, 5.5, 5.5);
+        p->setBrush(Qt::NoBrush);
+        p->setPen(QPen(QColor("#111722"), 11.2, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        p->drawPath(finPath);
+        p->setPen(QPen(accent.lighter(110), 7.4, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        p->drawPath(finPath);
+        p->setPen(QPen(QColor("#f0f7ff"), 2.4, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        p->drawPath(finPath);
 
-        drawChromePost(p, {finX[i], topY}, 4.8, accent);
-        drawChromePost(p, {finX[i], 160.0}, 4.8, accent);
+        drawChromePost(p, pTop, 4.9, accent);
+        drawChromePost(p, pBot, 4.9, accent);
+    };
+
+    {
+        QPainterPath f0, f1, f2, f3;
+        f0.moveTo(164.0, 104.0);
+        f0.quadTo(174.0, 120.0, 174.0, 162.0);
+        drawCurvedArcadeFin(f0, {164.0, 104.0}, {174.0, 162.0});
+
+        f1.moveTo(228.0, 90.0);
+        f1.lineTo(228.0, 158.0);
+        drawCurvedArcadeFin(f1, {228.0, 90.0}, {228.0, 158.0});
+
+        f2.moveTo(282.0, 90.0);
+        f2.lineTo(282.0, 158.0);
+        drawCurvedArcadeFin(f2, {282.0, 90.0}, {282.0, 158.0});
+
+        f3.moveTo(346.0, 104.0);
+        f3.quadTo(336.0, 120.0, 336.0, 162.0);
+        drawCurvedArcadeFin(f3, {346.0, 104.0}, {336.0, 162.0});
+    }
+
+    // Molded ivory-silicone side-outlane guard deflectors (deflect glancing side shots inward!).
+    for (const QPair<QPointF, QPointF> &def : QVector<QPair<QPointF, QPointF>>{
+             {{18.0, 650.0}, {30.0, 682.0}},
+             {{486.0, 646.0}, {472.0, 678.0}}}) {
+        p->setBrush(Qt::NoBrush);
+        p->setPen(QPen(QColor(0, 0, 0, 150), 11.5, Qt::SolidLine, Qt::RoundCap));
+        p->drawLine(def.first + QPointF(2.0, 2.5), def.second + QPointF(2.0, 2.5));
+        p->setPen(QPen(QColor("#141a26"), 10.0, Qt::SolidLine, Qt::RoundCap));
+        p->drawLine(def.first, def.second);
+        p->setPen(QPen(QColor("#dce4ef"), 6.2, Qt::SolidLine, Qt::RoundCap));
+        p->drawLine(def.first, def.second);
+        p->setPen(QPen(QColor("#ffffff"), 1.6, Qt::SolidLine, Qt::RoundCap));
+        p->drawLine(def.first, def.second);
+        drawChromePost(p, def.second, 4.6, accent);
     }
 
     // Bolted chrome posts on inlane divider tips & Time Sector corners.
@@ -1359,6 +1524,37 @@ void PlayfieldItem::drawCybertruckOverlay(QPainter *p, const QColor &accent, con
     p->drawText(speedBox, Qt::AlignCenter,
                 QString("%1  •  %2 MPH").arg(eraStr).arg(speedMph, 2, 10, QLatin1Char('0')));
 
+    // Twin flanking glowing Speed-Reward Arrow Chevrons (1=30+, 2=60+, 3=88+ MPH)!
+    {
+        const int effMph = (m_backend && m_backend->speedArrowTimer() > 0.0)
+                               ? std::max(speedMph, m_backend->lastShotMph())
+                               : speedMph;
+        const int tiersLit = effMph >= 88 ? 3 : (effMph >= 60 ? 2 : (effMph >= 30 ? 1 : 0));
+        const double surge = (m_backend && m_backend->speedArrowTimer() > 0.0)
+                                 ? (0.55 + 0.45 * std::sin(m_backend->fluxPulse() * 5.0))
+                                 : 0.0;
+        const QColor tierCols[3] = {QColor("#38E8FF"), accent, QColor("#FF6B00")};
+        for (double sx : {cx - 90.0, cx + 90.0}) {
+            for (int t = 0; t < 3; ++t) {
+                const double sy = (cy + 49.0) - t * 7.5;
+                const bool lit = (t < tiersLit);
+                QPolygonF chev;
+                chev << QPointF(sx, sy - 4.2)
+                     << QPointF(sx + 6.5, sy + 1.8)
+                     << QPointF(sx + 4.0, sy + 1.8)
+                     << QPointF(sx, sy - 1.6)
+                     << QPointF(sx - 4.0, sy + 1.8)
+                     << QPointF(sx - 6.5, sy + 1.8);
+                QColor col = lit ? tierCols[t] : QColor("#242e42");
+                if (lit && surge > 0.0)
+                    col = col.lighter(static_cast<int>(100 + 35 * surge));
+                p->setBrush(col);
+                p->setPen(QPen(lit ? QColor("#ffffff") : QColor("#0c1018"), lit ? 0.8 : 0.6));
+                p->drawPolygon(chev);
+            }
+        }
+    }
+
     if (m_backend && m_backend->ballSaveActive()) {
         const double blink = 0.5 + 0.5 * std::sin(m_backend->fluxPulse() * 3.0);
         QColor shieldCol = cyan;
@@ -1374,6 +1570,119 @@ void PlayfieldItem::drawCybertruckOverlay(QPainter *p, const QColor &accent, con
         p->setPen(shieldCol);
         p->drawText(shieldRect, Qt::AlignCenter, QStringLiteral("FLUX SHIELD"));
     }
+    p->restore();
+}
+
+void PlayfieldItem::drawSequenceAndSpeedArrows(QPainter *p, const QColor &accent, const QColor &cyan) const {
+    if (!m_backend)
+        return;
+
+    p->save();
+    const double pulse = 0.5 + 0.5 * std::sin(m_backend->fluxPulse() * 3.0);
+
+    // 1. Curved Top Arcade Bonus Multiplier Jewel Arc (2X - 3X - 4X - 6X - 8X)
+    //    curving gracefully right beneath the F-L-X lanes (always unobstructed!).
+    {
+        const int mults[5] = {2, 3, 4, 6, 8};
+        const double anglesDeg[5] = {112.0, 101.0, 90.0, 79.0, 68.0};
+        const int curMult = m_backend->bonusMultiplier();
+        for (int i = 0; i < 5; ++i) {
+            const double rad = anglesDeg[i] * M_PI / 180.0;
+            const QPointF pt(255.0 + std::cos(rad) * 144.0, 42.0 + std::sin(rad) * 144.0);
+            const bool active = curMult >= mults[i];
+            const QColor col = (i >= 3) ? QColor("#FF9500") : (i >= 1 ? accent : cyan);
+            drawCircleInsert(p, pt, 8.8, col, active ? 1.0 : 0.16, QString("%1X").arg(mults[i]));
+        }
+    }
+
+    // 2. Time Circuit 3-Step Sequence Bar (1 ORB -> 2 RAMP -> 3 WARP) cleanly below speedometer!
+    {
+        const int step = m_backend->sequenceStep(); // 0=Orbit, 1=CyberRamp, 2=PortalRamp
+        const QString labels[3] = {QStringLiteral("1 ORB"), QStringLiteral("2 RAMP"), QStringLiteral("3 WARP")};
+        const double startX = 152.0;
+        const double y = 782.0;
+        const double w = 56.0;
+        const double h = 15.0;
+        const double gap = 16.0;
+
+        for (int i = 0; i < 3; ++i) {
+            const QRectF r(startX + i * (w + gap), y, w, h);
+            const bool completed = (i < step);
+            const bool activeTarget = (i == step);
+            const double lit = completed ? 1.0 : (activeTarget ? (0.40 + 0.55 * pulse) : 0.12);
+            const QColor col = completed ? accent : (activeTarget ? cyan : QColor("#5c6d8a"));
+            drawPillInsert(p, r, col, lit, labels[i]);
+
+            // Glowing mini sequence arrow between step pills!
+            if (i < 2) {
+                const double ax = r.right() + gap * 0.5;
+                const double ay = y + h * 0.5;
+                QPolygonF tri;
+                tri << QPointF(ax + 4.5, ay) << QPointF(ax - 3.0, ay - 4.0) << QPointF(ax - 3.0, ay + 4.0);
+                p->setBrush(completed ? accent : QColor(120, 145, 180, 140));
+                p->setPen(Qt::NoPen);
+                p->drawPolygon(tri);
+            }
+        }
+
+        // Animated glowing directional SEQUENCE beacon chevron pointing right into the active next shot!
+        if (step >= 0 && step <= 2) {
+            const QPointF beaconPos[3] = {{64.0, 326.0}, {154.0, 352.0}, {374.0, 444.0}};
+            const double beaconAng[3] = {-12.0, -62.0, 18.0};
+            const double bounce = (step > 0 ? 4.0 : 2.5) * std::sin(m_backend->fluxPulse() * 4.5);
+            const double rad = (beaconAng[step] - 90.0) * M_PI / 180.0;
+            const QPointF pos = beaconPos[step] + QPointF(std::cos(rad) * bounce, std::sin(rad) * bounce);
+            const QColor bCol = (step == 0) ? cyan : QColor("#FF9500");
+            const double bLit = (step > 0) ? (0.65 + 0.35 * pulse) : (0.35 + 0.45 * pulse);
+            drawArrowInsert(p, pos, beaconAng[step], step > 0 ? 11.5 : 8.5, bCol, bLit);
+        }
+    }
+
+    // 3. Animated Speed-Reward Arrow Callout rising at the clocked channel mouth!
+    const double speedTimer = m_backend->speedArrowTimer();
+    const int ch = m_backend->lastSpeedChannel();
+    if (speedTimer > 0.01 && ch >= 0 && ch <= 2) {
+        const double fade = qBound(0.0, speedTimer / 0.55, 1.0);
+        const double rise = (2.6 - speedTimer) * 9.0;
+        const QPointF anchors[3] = {{116.0, 210.0}, {168.0, 332.0}, {356.0, 322.0}};
+        const QPointF pos(anchors[ch].x(), anchors[ch].y() - rise);
+        const int mph = m_backend->lastShotMph();
+        const QColor spdCol = mph >= 88 ? QColor("#FF6B00") : (mph >= 60 ? accent : cyan);
+
+        p->save();
+        p->setOpacity(fade);
+        // Triple rising glowing speed arrows above the speed badge!
+        for (int a = 0; a < 3; ++a) {
+            const double ay = pos.y() - 16.0 - a * 5.5;
+            QPolygonF chev;
+            chev << QPointF(pos.x(), ay - 4.0)
+                 << QPointF(pos.x() + 7.0, ay + 2.0)
+                 << QPointF(pos.x() + 4.0, ay + 2.0)
+                 << QPointF(pos.x(), ay - 1.5)
+                 << QPointF(pos.x() - 4.0, ay + 2.0)
+                 << QPointF(pos.x() - 7.0, ay + 2.0);
+            QColor c = spdCol;
+            c.setAlphaF(0.45 + 0.55 * ((a == 2 || mph >= 88) ? 1.0 : 0.7));
+            p->setBrush(c);
+            p->setPen(Qt::NoPen);
+            p->drawPolygon(chev);
+        }
+
+        const QRectF badge(pos.x() - 48.0, pos.y() - 10.0, 96.0, 20.0);
+        p->setBrush(QColor(8, 12, 20, 225));
+        p->setPen(QPen(spdCol, 1.6));
+        p->drawRoundedRect(badge, 4.0, 4.0);
+
+        QFont sf("monospace");
+        sf.setPixelSize(9);
+        sf.setBold(true);
+        p->setFont(sf);
+        p->setPen(spdCol.lighter(120));
+        p->drawText(badge, Qt::AlignCenter,
+                    QString("%1 MPH +%2K").arg(mph).arg(m_backend->lastSpeedBonus() / 1000));
+        p->restore();
+    }
+
     p->restore();
 }
 
@@ -1646,6 +1955,7 @@ void PlayfieldItem::paint(QPainter *p) {
     const auto &phys = m_backend->physics();
     drawFluxCore(p, accent, cyan);
     drawCybertruckOverlay(p, accent, cyan, m_backend->speedMph());
+    drawSequenceAndSpeedArrows(p, accent, cyan);
 
     // Left Outlane Kickback & Left/Right Inlane glowing polycarbonate lens inserts!
     drawArrowInsert(p, {36.0, 782.0}, 0.0, 11.0, accent,

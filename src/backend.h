@@ -107,6 +107,12 @@ public:
     int orbitStreak() const { return m_orbitStreak; }
     int cyberRampStreak() const { return m_cyberRampStreak; }
     int portalRampStreak() const { return m_portalRampStreak; }
+    int sequenceStep() const { return m_sequenceStep; }
+    double sequenceTimer() const { return m_sequenceTimer; }
+    int lastShotMph() const { return m_lastShotMph; }
+    long long lastSpeedBonus() const { return m_lastSpeedBonus; }
+    int lastSpeedChannel() const { return m_lastSpeedChannel; }
+    double speedArrowTimer() const { return m_speedArrowTimer; }
 
     Q_INVOKABLE void startGame();
     Q_INVOKABLE void togglePause();
@@ -150,6 +156,8 @@ private:
     bool grantExtraBall();
     void showBanner(const QString &title, const QString &subtitle, double seconds = 2.4);
     void boostSpeed(double deltaMph);
+    bool advanceSequence(int channelId, int shotMph);
+    void recordSpeedShot(int channelId, int shotMph, long long speedBonus);
     void advanceStoryProgress(int amount = 1);
     void completeCurrentChapter();
     void startClockTowerMultiball();
@@ -210,6 +218,12 @@ private:
     int m_orbitStreak = 0;
     int m_cyberRampStreak = 0;
     int m_portalRampStreak = 0;
+    int m_sequenceStep = 0;       // 0 = Orbit -> 1 = Cyber Ramp -> 2 = Time Portal Ramp
+    double m_sequenceTimer = 0.0;
+    int m_lastShotMph = 0;
+    long long m_lastSpeedBonus = 0;
+    int m_lastSpeedChannel = -1;
+    double m_speedArrowTimer = 0.0;
 
     bool m_leftHeld = false;
     bool m_rightHeld = false;
