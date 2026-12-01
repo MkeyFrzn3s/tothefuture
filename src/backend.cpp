@@ -450,6 +450,34 @@ void Backend::handlePhysicsEvent(const PhysicsEvent &ev) {
             advanceStoryProgress(1);
         break;
 
+    case PhysicsEventType::UpperSectorTargetHit:
+        awardPoints(12000);
+        boostSpeed(7.0);
+        m_audio.playSfx(SoundEffect::Rollover, 0.85f, 1.0f + 0.12f * (ev.elementId - 2));
+        m_gamepad.rumble(0.32f, 0.58f, 60);
+        break;
+
+    case PhysicsEventType::UpperSectorCleared:
+        m_bonusMultiplier = std::min(8, m_bonusMultiplier + 1);
+        awardPoints(45000);
+        boostSpeed(18.0);
+        m_timeJumpFlash = 0.65;
+        m_audio.playSfx(SoundEffect::ChapterComplete, 0.88f, 1.12f);
+        m_gamepad.rumble(0.65f, 0.82f, 200);
+        showBanner(tr("G-P-U TIME CORE OVERCLOCK!"),
+                   tr("+45,000 • %1x Bonus Multiplier").arg(m_bonusMultiplier), 2.3);
+        if (m_storyChapter == 2 || m_storyChapter == 4)
+            advanceStoryProgress(1);
+        break;
+
+    case PhysicsEventType::SpinnerTick:
+        awardPoints(2500);
+        boostSpeed(1.5);
+        m_audio.playSfx(SoundEffect::Rollover, 0.40f,
+                        qBound(0.9f, 1.0f + static_cast<float>(ev.speed) * 0.012f, 1.85f));
+        m_gamepad.rumble(0.08f, 0.22f, 22);
+        break;
+
     case PhysicsEventType::LeftOrbitPass: {
         m_comboCount = std::min(5, m_comboCount + 1);
         m_comboTimer = 6.0;

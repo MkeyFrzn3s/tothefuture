@@ -124,21 +124,30 @@ void PinballPhysics::buildGeometry() {
         {2, "X", {309.0, 128.0}, 17.0, false, 0.0, 0.0},
     };
 
-    // Three 1.21 GW Tesla Coil pop bumpers in the upper-mid playfield.
+    // Three 1.21 GW Tesla Coil pop bumpers in the upper Time Sector.
     m_bumpers = {
-        {0, {282.0, 234.0}, 26.0, 670.0, 0.0},
-        {1, {216.0, 304.0}, 26.0, 670.0, 0.0},
-        {2, {344.0, 312.0}, 26.0, 670.0, 0.0},
+        {0, {278.0, 228.0}, 26.0, 670.0, 0.0},
+        {1, {214.0, 298.0}, 26.0, 670.0, 0.0},
+        {2, {334.0, 296.0}, 26.0, 670.0, 0.0},
     };
 
     // Clock Tower saucer deflector guide (compact upper hood with generous
     // clearance on all sides so balls can never pinch in the upper-left).
     addArcWalls(m_saucerCenter, 30.0, 30.0, -135.0, -45.0, 6, 0.55);
 
-    // Cybertruck Steel Ramp mouth guide posts on mid-left (both slope down-right
-    // so slow balls roll cleanly back into the playfield instead of wedging).
+    // Semi-enclosed Upper "TIME SECTOR" bulkhead & Cybertruck Steel Ramp mouth:
+    // Top ramp guide slopes down-right; lower guide continues seamlessly across
+    // to (188, 452), enclosing the upper-left Time Sector with zero dead pockets
+    // while giving the Upper-Right Flipper an awesome target bank to shoot!
     m_walls.append({{18.0, 330.0}, {108.0, 344.0}, 0.58});
     m_walls.append({{18.0, 408.0}, {100.0, 422.0}, 0.58});
+    m_walls.append({{100.0, 422.0}, {188.0, 458.0}, 0.62});
+
+    // Kinetic 1.21 GW Flux Spinner positioned right on the Upper-Right Flipper
+    // shot line toward the Clock Tower Lock!
+    m_spinner = {};
+    m_spinner.a = {144.0, 286.0};
+    m_spinner.b = {174.0, 312.0};
 
     // Elevated stainless-steel Cybertruck ramp spline: accelerates up-left,
     // arcs over the upper-left playfield, and feeds smoothly into the left inlane.
@@ -186,10 +195,16 @@ void PinballPhysics::buildGeometry() {
         {2, "5", {24.0, 542.0}, {24.0, 574.0}, false, 0.0},
     };
 
-    // Right standup targets ("Bully Targets") below the upper flipper.
+    // Standup targets:
+    // 0-1: Right "Bully" targets below upper flipper.
+    // 2-4: Upper Time Sector "G - P - U" targets along the Time Sector bulkhead,
+    //      aimed right at the Upper-Right Flipper!
     m_standupTargets = {
-        {0, "B1", {476.0, 548.0}, {476.0, 588.0}, 0.0, 0.0},
-        {1, "B2", {476.0, 600.0}, {476.0, 640.0}, 0.0, 0.0},
+        {0, "B1", {476.0, 548.0}, {476.0, 588.0}, 0.0, 0.0, false, false},
+        {1, "B2", {476.0, 600.0}, {476.0, 640.0}, 0.0, 0.0, false, false},
+        {2, "G",  {108.0, 426.0}, {130.0, 435.0}, 0.0, 0.0, true,  false},
+        {3, "P",  {135.0, 437.0}, {157.0, 446.0}, 0.0, 0.0, true,  false},
+        {4, "U",  {162.0, 448.0}, {184.0, 457.0}, 0.0, 0.0, true,  false},
     };
 
     // Outlane / Inlane dividers (left divider starts slightly lower so the Flux
@@ -292,7 +307,13 @@ void PinballPhysics::resetTable() {
     for (auto &s : m_standupTargets) {
         s.flash = 0.0;
         s.cooldown = 0.0;
+        s.lit = false;
     }
+    m_spinner.angle = 0.0;
+    m_spinner.angularVel = 0.0;
+    m_spinner.accumAngle = 0.0;
+    m_spinner.cooldown = 0.0;
+    m_spinner.flash = 0.0;
     resetRollovers();
 }
 
@@ -859,8 +880,40 @@ void PinballPhysics::stepBallPhysics(PinballBall &ball, double dt, QVector<Physi
                 target.cooldown = 0.22;
                 target.flash = 1.0;
                 emitSparks(cx, cy, 8, 230.0, true);
-                events.append({PhysicsEventType::StandupTargetHit, target.id, cx, cy, std::hypot(ball.vx, ball.vy)});
+                if (target.isUpperSector) {
+                    target.lit = true;
+                    events.append({PhysicsEventType::UpperSectorTargetHit, target.id, cx, cy,
+                                   std::hypot(ball.vx, ball.vy)});
+                    bool allUpperLit = true;
+                    for (const auto &u : m_standupTargets)
+                        if (u.isUpperSector && !u.lit)
+                            allUpperLit = false;
+                    if (allUpperLit) {
+                        for (auto &u : m_standupTargets)
+                            if (u.isUpperSector) {
+                                u.lit = false;
+                                u.flash = 1.0;
+                            }
+                        emitSparks(146.0, 434.0, 18, 320.0, false);
+                        events.append({PhysicsEventType::UpperSectorCleared, -1, 146.0, 434.0, 0.0});
+                    }
+                } else {
+                    events.append({PhysicsEventType::StandupTargetHit, target.id, cx, cy, std::hypot(ball.vx, ball.vy)});
+                }
             }
+        }
+    }
+
+    // 9b. Kinetic 1.21 GW Flux Spinner pass-through sensor (never blocks balls).
+    if (m_spinner.cooldown <= 0.0) {
+        const QPointF mid = (m_spinner.a + m_spinner.b) * 0.5;
+        const double dist = std::hypot(ball.x - mid.x(), ball.y - mid.y());
+        const double spd = std::hypot(ball.vx, ball.vy);
+        if (dist < 22.0 && spd > 120.0) {
+            m_spinner.angularVel = std::min(75.0, m_spinner.angularVel + spd * 0.065);
+            m_spinner.flash = 1.0;
+            m_spinner.cooldown = 0.18;
+            emitSparks(mid.x(), mid.y(), 6, 200.0, false);
         }
     }
 
@@ -971,6 +1024,22 @@ QVector<PhysicsEvent> PinballPhysics::step(double dt) {
     m_portalRampGlow = std::max(0.0, m_portalRampGlow - clampedDt * 1.3);
     m_portalCooldown = std::max(0.0, m_portalCooldown - clampedDt);
     m_orbitCooldown = std::max(0.0, m_orbitCooldown - clampedDt);
+    m_spinner.cooldown = std::max(0.0, m_spinner.cooldown - clampedDt);
+    m_spinner.flash = std::max(0.0, m_spinner.flash - flashDecay);
+    if (m_spinner.angularVel > 0.2) {
+        const double deltaAngle = m_spinner.angularVel * clampedDt;
+        m_spinner.angle = std::fmod(m_spinner.angle + deltaAngle, 2.0 * Pi);
+        m_spinner.accumAngle += deltaAngle;
+        m_spinner.angularVel *= std::pow(0.32, clampedDt); // realistic low-friction bearing spin-down
+        while (m_spinner.accumAngle >= Pi) {
+            m_spinner.accumAngle -= Pi;
+            m_spinner.flash = std::max(m_spinner.flash, 0.75);
+            const QPointF mid = (m_spinner.a + m_spinner.b) * 0.5;
+            events.append({PhysicsEventType::SpinnerTick, 0, mid.x(), mid.y(), m_spinner.angularVel});
+        }
+    } else {
+        m_spinner.angularVel = 0.0;
+    }
     m_kickbackFlash = std::max(0.0, m_kickbackFlash - clampedDt * 2.2);
     m_slingFlash[0] = std::max(0.0, m_slingFlash[0] - flashDecay);
     m_slingFlash[1] = std::max(0.0, m_slingFlash[1] - flashDecay);

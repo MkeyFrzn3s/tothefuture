@@ -36,10 +36,16 @@ signals:
 
 private:
     void drawBackgroundArt(QPainter *p, const QColor &accent, const QColor &cyan) const;
+    void drawBallChannels(QPainter *p, const QColor &accent, const QColor &cyan) const;
+    void drawTimeSector(QPainter *p, const QColor &accent, const QColor &cyan) const;
     void drawCybertruckArt(QPainter *p, const QColor &accent, const QColor &cyan, int speedMph) const;
     void drawFluxCore(QPainter *p, const QColor &accent, const QColor &cyan) const;
+    void drawHabitrail(QPainter *p, const QVector<QPointF> &pts, const QColor &railTint,
+                       const QColor &glowColor, double glow) const;
     void drawRamp(QPainter *p, const QColor &accent, const QColor &cyan) const;
     void drawPortalRamp(QPainter *p, const QColor &accent, const QColor &cyan) const;
+    void drawSpinner(QPainter *p, const QColor &accent, const QColor &cyan) const;
+    void drawChromePost(QPainter *p, QPointF pos, double radius, const QColor &accent) const;
     void drawFlipper(QPainter *p, const struct Flipper &f, const QColor &accent) const;
     void drawBall(QPainter *p, const struct PinballBall &b, const QColor &accent) const;
     void drawLightningOverlay(QPainter *p, const QColor &accent, const QColor &cyan) const;

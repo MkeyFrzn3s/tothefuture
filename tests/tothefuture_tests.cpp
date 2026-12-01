@@ -104,6 +104,7 @@ private slots:
             {84.0, 215.0},  // gap between orbit guide & Clock Tower hood
             {114.0, 200.0}, // directly atop Clock Tower hood
             {65.0, 385.0},  // inside Cybertruck ramp mouth at low speed
+            {145.0, 412.0}, // directly atop new Time Sector G-P-U bulkhead
             {174.0, 76.0},  // directly atop F-lane divider fin
             {228.0, 72.0},  // directly atop L-lane divider fin
             {282.0, 72.0},  // directly atop X-lane divider fin
@@ -256,6 +257,37 @@ private slots:
         QVERIFY(backend.score() >= 76000);
         QVERIFY(!backend.physics().balls().isEmpty());
         QVERIFY(backend.physics().balls().first().x > 380.0);
+    }
+
+    void physicsUpperSpinnerAndGpuBankScore() {
+        QTemporaryDir dir;
+        Backend backend(dir.filePath("scores.json"), dir.path(), false);
+        backend.startGame();
+
+        // Rip a ball through the 1.21 GW Flux Spinner toward the Clock Tower Lock!
+        backend.mutablePhysics().clearBalls();
+        PinballBall b;
+        b.id = 1;
+        b.x = 185.0;
+        b.y = 325.0;
+        b.vx = -520.0;
+        b.vy = -440.0;
+        b.inPlungerLane = false;
+        backend.mutablePhysics().mutableBalls().append(b);
+
+        for (int i = 0; i < 45; ++i)
+            backend.stepSimulation(1.0 / 60.0);
+        // Spinner should have fired multiple rapid ticks and racked up points.
+        QVERIFY2(backend.score() >= 10000,
+                 qPrintable(QString("Expected spinner ticks to score, got %1").arg(backend.score())));
+
+        // Completing G-P-U Upper Time Sector targets triggers Overclock + Bonus Multiplier!
+        const int prevMult = backend.bonusMultiplier();
+        backend.handlePhysicsEvent({PhysicsEventType::UpperSectorTargetHit, 2, 118, 424, 400});
+        backend.handlePhysicsEvent({PhysicsEventType::UpperSectorTargetHit, 3, 146, 433, 400});
+        backend.handlePhysicsEvent({PhysicsEventType::UpperSectorTargetHit, 4, 174, 442, 400});
+        backend.handlePhysicsEvent({PhysicsEventType::UpperSectorCleared, -1, 146, 434, 0});
+        QCOMPARE(backend.bonusMultiplier(), prevMult + 1);
     }
 
     void physicsBumperAndBallCollision() {

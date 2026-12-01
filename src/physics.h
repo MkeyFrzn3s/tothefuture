@@ -88,6 +88,18 @@ struct StandupTarget {
     QPointF b;
     double flash = 0.0;
     double cooldown = 0.0;
+    bool isUpperSector = false;
+    bool lit = false;
+};
+
+struct SpinnerGate {
+    QPointF a;
+    QPointF b;
+    double angle = 0.0;       // radians; each pi rotation awards a tick
+    double angularVel = 0.0;  // rad/s
+    double accumAngle = 0.0;
+    double cooldown = 0.0;
+    double flash = 0.0;
 };
 
 struct RolloverLane {
@@ -117,6 +129,9 @@ enum class PhysicsEventType {
     DropTargetHit,
     DropBankCleared,
     StandupTargetHit,
+    UpperSectorTargetHit,
+    UpperSectorCleared,
+    SpinnerTick,
     LeftOrbitPass,
     CybertruckRampShot,
     TimePortalRampShot,
@@ -171,6 +186,7 @@ public:
     const QVector<DropTarget> &dropTargets() const { return m_dropTargets; }
     const QVector<StandupTarget> &standupTargets() const { return m_standupTargets; }
     const QVector<RolloverLane> &rollovers() const { return m_rollovers; }
+    const SpinnerGate &spinner() const { return m_spinner; }
     const QVector<SparkParticle> &sparks() const { return m_sparks; }
     const QVector<QPointF> &rampPath() const { return m_rampPath; }
     const QVector<QPointF> &portalRampPath() const { return m_portalRampPath; }
@@ -210,6 +226,7 @@ private:
     QVector<DropTarget> m_dropTargets;
     QVector<StandupTarget> m_standupTargets;
     QVector<RolloverLane> m_rollovers;
+    SpinnerGate m_spinner;
     QVector<SparkParticle> m_sparks;
     QVector<QPointF> m_rampPath;
     QVector<QPointF> m_portalRampPath;
