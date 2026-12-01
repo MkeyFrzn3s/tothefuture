@@ -120,6 +120,7 @@ public:
     Q_INVOKABLE void toggleSfxMute();
     Q_INVOKABLE void toggleMusicMute();
     Q_INVOKABLE void toggleRumble();
+    Q_INVOKABLE void setWindowActive(bool active);
     Q_INVOKABLE void reloadCustomAudio();
     Q_INVOKABLE void ensureCustomAudioFolder();
 
@@ -208,4 +209,15 @@ private:
     bool m_rightHeld = false;
     bool m_padLeftActive = false;
     bool m_padRightActive = false;
+    bool m_windowActive = true;
+
+    // Last-emitted HUD snapshot prevents 60 Hz redundant QML binding churn.
+    long long m_lastHudScore = -1;
+    int m_lastHudSpeed = -1;
+    int m_lastHudBall = -1;
+    int m_lastHudChapter = -1;
+    int m_lastHudProgress = -1;
+    bool m_lastHudBallSave = false;
+    bool m_lastHudInPlunger = false;
+    QString m_lastHudEra;
 };

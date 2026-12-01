@@ -50,8 +50,10 @@ public:
     void setMusicMode(MusicMode mode);
     void setSfxMuted(bool muted);
     void setMusicMuted(bool muted);
+    void setSuspended(bool suspended);
     bool sfxMuted() const { return m_sfxMuted; }
     bool musicMuted() const { return m_musicMuted; }
+    bool isSuspended() const { return m_suspended; }
 
     QString customAudioDir() const { return m_customDir; }
     QStringList loadedCustomFiles() const { return m_loadedCustomFiles; }
@@ -98,6 +100,8 @@ private:
     MusicMode m_musicMode = MusicMode::Idle;
     bool m_sfxMuted = false;
     bool m_musicMuted = false;
+    bool m_suspended = false;
+    float m_fadeGain = 1.0f;
 
     double m_customMusicCursor = 0.0;
     double m_synthSampleIndex = 0.0;

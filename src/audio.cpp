@@ -8,13 +8,28 @@
 #include <QProcess>
 #include <QStandardPaths>
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstring>
 
 namespace {
 constexpr double TwoPi = 6.28318530717958647692;
 
-float midiToHz(double midi) {
-    return static_cast<float>(440.0 * std::pow(2.0, (midi - 69.0) / 12.0));
+// Precomputed 128-note MIDI frequency table eliminates 260k+ std::pow() calls/sec
+// inside the real-time audio callback.
+const std::array<float, 128> &midiTable() {
+    static const std::array<float, 128> table = [] {
+        std::array<float, 128> t{};
+        for (int i = 0; i < 128; ++i)
+            t[i] = static_cast<float>(440.0 * std::pow(2.0, (i - 69.0) / 12.0));
+        return t;
+    }();
+    return table;
+}
+
+inline float midiToHz(double midi) {
+    const int idx = qBound(0, static_cast<int>(midi + 0.5), 127);
+    return midiTable()[idx];
 }
 
 float softClip(float x) {
@@ -65,7 +80,8 @@ AudioEngine::AudioEngine(const QString &customDir, bool enableOutput, QObject *p
     format.setSampleFormat(QAudioFormat::Int16);
 
     m_sink = std::make_unique<QAudioSink>(deviceInfo, format);
-    m_sink->setBufferSize(4096);
+    // 16 KB stereo buffer (~93 ms) prevents audio underrun crackles under heavy load.
+    m_sink->setBufferSize(16384);
     m_device = std::make_unique<MixerDevice>(this);
     m_device->open(QIODevice::ReadOnly);
     m_sink->start(m_device.get());
@@ -448,6 +464,25 @@ void AudioEngine::setMusicMuted(bool muted) {
     m_musicMuted = muted;
 }
 
+void AudioEngine::setSuspended(bool suspended) {
+    {
+        QMutexLocker lock(&m_mutex);
+        if (m_suspended == suspended)
+            return;
+        m_suspended = suspended;
+        if (suspended) {
+            m_voices.clear();
+            m_fadeGain = 0.0f;
+        }
+    }
+    if (!m_sink)
+        return;
+    if (suspended)
+        m_sink->suspend();
+    else
+        m_sink->resume();
+}
+
 void AudioEngine::renderProceduralSynth(float &outL, float &outR) {
     // Jazzy electronic reimagining of classic "future & opera" themes (public domain):
     // - Idle / Playing: Nu-jazz electro groove on Strauss's "Also sprach Zarathustra"
@@ -629,11 +664,20 @@ void AudioEngine::renderProceduralSynth(float &outL, float &outR) {
 void AudioEngine::renderFrames(int16_t *outStereo, int frameCount) {
     QMutexLocker lock(&m_mutex);
 
+    if (m_suspended) {
+        std::memset(outStereo, 0, static_cast<size_t>(frameCount) * 2 * sizeof(int16_t));
+        return;
+    }
+
     const int modeKey = static_cast<int>(m_musicMode);
     const auto customTrackIt = m_customMusic.constFind(modeKey);
     const bool useCustomMusic = !m_musicMuted && customTrackIt != m_customMusic.constEnd() && !customTrackIt.value().isEmpty();
 
     for (int i = 0; i < frameCount; ++i) {
+        // Gentle click-free fade-in when resuming from another workspace.
+        if (m_fadeGain < 1.0f)
+            m_fadeGain = std::min(1.0f, m_fadeGain + 0.0012f);
+
         float mixL = 0.0f;
         float mixR = 0.0f;
 
@@ -670,8 +714,8 @@ void AudioEngine::renderFrames(int16_t *outStereo, int frameCount) {
             voice.cursor += voice.rate;
         }
 
-        const float clampedL = softClip(mixL);
-        const float clampedR = softClip(mixR);
+        const float clampedL = softClip(mixL) * m_fadeGain;
+        const float clampedR = softClip(mixR) * m_fadeGain;
         outStereo[i * 2] = static_cast<int16_t>(qBound(-32767.0f, clampedL * 32767.0f, 32767.0f));
         outStereo[i * 2 + 1] = static_cast<int16_t>(qBound(-32767.0f, clampedR * 32767.0f, 32767.0f));
     }

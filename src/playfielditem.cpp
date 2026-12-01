@@ -10,12 +10,73 @@
 #include <algorithm>
 #include <cmath>
 
+namespace {
+// Catmull-Rom spline subdivision turns angular control polylines into silky
+// smooth physical pinball wireform curves and continuous milled channels.
+QVector<QPointF> smoothSpline(const QVector<QPointF> &pts, int subdivisions = 8) {
+    if (pts.size() < 3)
+        return pts;
+    QVector<QPointF> out;
+    out.reserve((pts.size() - 1) * subdivisions + 1);
+    for (int i = 0; i + 1 < pts.size(); ++i) {
+        const QPointF p0 = pts[std::max(0, i - 1)];
+        const QPointF p1 = pts[i];
+        const QPointF p2 = pts[i + 1];
+        const QPointF p3 = pts[std::min(static_cast<int>(pts.size()) - 1, i + 2)];
+        for (int s = 0; s < subdivisions; ++s) {
+            const double t = static_cast<double>(s) / subdivisions;
+            const double t2 = t * t;
+            const double t3 = t2 * t;
+            const double x = 0.5 * ((2.0 * p1.x()) + (-p0.x() + p2.x()) * t +
+                                    (2.0 * p0.x() - 5.0 * p1.x() + 4.0 * p2.x() - p3.x()) * t2 +
+                                    (-p0.x() + 3.0 * p1.x() - 3.0 * p2.x() + p3.x()) * t3);
+            const double y = 0.5 * ((2.0 * p1.y()) + (-p0.y() + p2.y()) * t +
+                                    (2.0 * p0.y() - 5.0 * p1.y() + 4.0 * p2.y() - p3.y()) * t2 +
+                                    (-p0.y() + 3.0 * p1.y() - 3.0 * p2.y() + p3.y()) * t3);
+            out.append({x, y});
+        }
+    }
+    out.append(pts.last());
+    return out;
+}
+
+// Sweeps a ribbon polygon of half-width `hw` along a smooth polyline so channels
+// render as seamless milled surfaces rather than overlapping round-cap strokes.
+QPolygonF buildRibbonPolygon(const QVector<QPointF> &pts, double hw) {
+    QVector<QPointF> leftSide, rightSide;
+    leftSide.reserve(pts.size());
+    rightSide.reserve(pts.size());
+    for (int i = 0; i < pts.size(); ++i) {
+        const QPointF prev = pts[std::max(0, i - 1)];
+        const QPointF next = pts[std::min(static_cast<int>(pts.size()) - 1, i + 1)];
+        double tx = next.x() - prev.x();
+        double ty = next.y() - prev.y();
+        const double len = std::hypot(tx, ty);
+        if (len > 1e-5) {
+            tx /= len;
+            ty /= len;
+        }
+        const double nx = -ty;
+        const double ny = tx;
+        leftSide.append({pts[i].x() + nx * hw, pts[i].y() + ny * hw});
+        rightSide.append({pts[i].x() - nx * hw, pts[i].y() - ny * hw});
+    }
+    QPolygonF poly;
+    poly.reserve(pts.size() * 2);
+    for (const auto &p : leftSide)
+        poly << p;
+    for (int i = rightSide.size() - 1; i >= 0; --i)
+        poly << rightSide[i];
+    return poly;
+}
+} // namespace
+
 PlayfieldItem::PlayfieldItem(QQuickItem *parent)
     : QQuickPaintedItem(parent),
       m_bgArt(":/art/playfield_bg.jpg") {
     setAntialiasing(true);
     setRenderTarget(QQuickPaintedItem::Image);
-    setOpaquePainting(false);
+    setOpaquePainting(true);
 }
 
 QObject *PlayfieldItem::backendObject() const {
@@ -31,6 +92,7 @@ void PlayfieldItem::setBackendObject(QObject *obj) {
     m_backend = next;
     if (m_backend)
         connect(m_backend, &Backend::frameUpdated, this, [this] { update(); });
+    m_staticCache = QImage();
     emit backendChanged();
     update();
 }
@@ -51,483 +113,239 @@ void PlayfieldItem::setCornerRadius(int radius) {
     update();
 }
 
-void PlayfieldItem::drawBackgroundArt(QPainter *p, const QColor &accent, const QColor &cyan) const {
-    // Deep obsidian cabinet gradient.
+void PlayfieldItem::drawChromePost(QPainter *p, QPointF pos, double radius, const QColor &accent) const {
+    p->save();
+    // Cast shadow onto playfield.
+    p->setBrush(QColor(0, 0, 0, 145));
+    p->setPen(Qt::NoPen);
+    p->drawEllipse(QPointF(pos.x() + 1.5, pos.y() + 2.2), radius + 1.2, radius + 1.2);
+
+    // Molded translucent rubber ring around post.
+    p->setBrush(QColor("#1c2331"));
+    p->setPen(QPen(accent.darker(115), 1.4));
+    p->drawEllipse(pos, radius, radius);
+
+    // Machined chrome acorn nut cap.
+    QRadialGradient cap(pos.x() - radius * 0.32, pos.y() - radius * 0.32, radius * 1.15);
+    cap.setColorAt(0.0, QColor("#ffffff"));
+    cap.setColorAt(0.5, QColor("#a5b6cf"));
+    cap.setColorAt(1.0, QColor("#323d4f"));
+    p->setBrush(cap);
+    p->setPen(Qt::NoPen);
+    p->drawEllipse(pos, radius * 0.56, radius * 0.56);
+    p->restore();
+}
+
+void PlayfieldItem::drawBackgroundArt(QPainter *p, const QColor &accent, const QColor &cyan,
+                                      const QString &era) const {
+    // Deep obsidian cabinet wood/carbon base.
     QLinearGradient bg(0, 0, 0, TableMetrics::Height);
-    bg.setColorAt(0.0, QColor("#0a0d14"));
-    bg.setColorAt(0.5, QColor("#0f131d"));
-    bg.setColorAt(1.0, QColor("#080a10"));
+    bg.setColorAt(0.0, QColor("#090c13"));
+    bg.setColorAt(0.5, QColor("#0e121c"));
+    bg.setColorAt(1.0, QColor("#07090e"));
     p->fillRect(QRectF(0, 0, TableMetrics::Width, TableMetrics::Height), bg);
 
-    // Painted realistic playfield character & Cybertruck artwork, framed cleanly
-    // inside the active playfield with soft edge darkening so balls & lamps pop!
+    // Painted collector-edition character & Cybertruck playfield deck artwork.
     if (!m_bgArt.isNull()) {
         p->save();
-        p->setOpacity(0.56);
-        const QRectF artRect(18.0, 48.0, 468.0, 840.0);
+        p->setOpacity(0.68);
+        const QRectF artRect(12.0, 26.0, 480.0, 886.0);
         p->drawImage(artRect, m_bgArt);
         p->restore();
 
-        // Dark radial vignette keeps the upper rollovers, bumpers, and lower flippers high-contrast.
-        QRadialGradient vig(252.0, 520.0, 520.0);
-        vig.setColorAt(0.0, QColor(8, 10, 16, 48));
-        vig.setColorAt(0.65, QColor(8, 10, 16, 118));
-        vig.setColorAt(1.0, QColor(8, 10, 16, 215));
+        // Subtle clearcoat vignette keeps top lanes & bottom flipper zone clean and crisp.
+        QRadialGradient vig(252.0, 490.0, 510.0);
+        vig.setColorAt(0.0, QColor(8, 10, 16, 28));
+        vig.setColorAt(0.68, QColor(8, 10, 16, 108));
+        vig.setColorAt(1.0, QColor(7, 9, 14, 210));
         p->fillRect(QRectF(0, 0, TableMetrics::Width, TableMetrics::Height), vig);
     }
 
     // Dynamic Time Era atmospheric wash (1955 PAST = warm amber; 2085 FUTURE = hyper cyan).
-    if (m_backend) {
-        const QString era = m_backend->timeEra();
-        if (era == "1955") {
-            QColor warm("#FF9500");
-            warm.setAlpha(m_backend->eraWarpActive() ? 38 : 18);
-            p->fillRect(QRectF(0, 0, TableMetrics::Width, TableMetrics::Height), warm);
-        } else if (era == "2085") {
-            QColor fut = cyan;
-            fut.setAlpha(m_backend->eraWarpActive() ? 42 : 20);
-            p->fillRect(QRectF(0, 0, TableMetrics::Width, TableMetrics::Height), fut);
-        }
+    if (era == "1955") {
+        QColor warm("#FF9500");
+        warm.setAlpha(24);
+        p->fillRect(QRectF(0, 0, TableMetrics::Width, TableMetrics::Height), warm);
+    } else if (era == "2085") {
+        QColor fut = cyan;
+        fut.setAlpha(26);
+        p->fillRect(QRectF(0, 0, TableMetrics::Width, TableMetrics::Height), fut);
     }
 
-    // Subtle synth-blueprint perspective grid across the playfield.
-    p->save();
-    QColor gridCol = accent;
-    gridCol.setAlpha(15);
-    p->setPen(QPen(gridCol, 1.0));
-    for (double y = 100.0; y < 960.0; y += 44.0)
-        p->drawLine(QPointF(18.0, y), QPointF(486.0, y));
-    for (double x = 52.0; x < 486.0; x += 48.0)
-        p->drawLine(QPointF(x, 60.0), QPointF(x, 960.0));
-    p->restore();
-}
-
-void PlayfieldItem::drawChromePost(QPainter *p, QPointF pos, double radius, const QColor &accent) const {
-    p->save();
-    // Soft shadow.
-    p->setBrush(QColor(0, 0, 0, 140));
-    p->setPen(Qt::NoPen);
-    p->drawEllipse(QPointF(pos.x() + 1.5, pos.y() + 2.0), radius + 1.0, radius + 1.0);
-
-    // Outer rubber sleeve.
-    p->setBrush(QColor("#1e2533"));
-    p->setPen(QPen(accent.darker(120), 1.3));
-    p->drawEllipse(pos, radius, radius);
-
-    // Machined chrome cap bolt.
-    QRadialGradient cap(pos.x() - radius * 0.3, pos.y() - radius * 0.3, radius * 1.1);
-    cap.setColorAt(0.0, QColor("#ffffff"));
-    cap.setColorAt(0.55, QColor("#9fb0c9"));
-    cap.setColorAt(1.0, QColor("#364154"));
-    p->setBrush(cap);
-    p->setPen(Qt::NoPen);
-    p->drawEllipse(pos, radius * 0.58, radius * 0.58);
-    p->restore();
+    // Subtle glass clearcoat diagonal reflection sheen across the cabinet surface.
+    QLinearGradient glass(0, 0, TableMetrics::Width, TableMetrics::Height * 0.65);
+    glass.setColorAt(0.0, QColor(255, 255, 255, 10));
+    glass.setColorAt(0.35, QColor(255, 255, 255, 0));
+    glass.setColorAt(0.48, QColor(255, 255, 255, 9));
+    glass.setColorAt(0.55, QColor(255, 255, 255, 0));
+    glass.setColorAt(1.0, QColor(0, 0, 0, 18));
+    p->fillRect(QRectF(0, 0, TableMetrics::Width, TableMetrics::Height), glass);
+    Q_UNUSED(accent);
 }
 
 void PlayfieldItem::drawBallChannels(QPainter *p, const QColor &accent, const QColor &cyan) const {
-    // Renders recessed 3D metallic pinball channels (shooter trough, upper arch
-    // speed-trap orbit, F-L-X rollover grooves, left/right inlane & outlane chutes,
-    // and upper-flipper feed channel) so tracks look like physical table grooves.
+    // Renders smooth, milled physical pinball channels (continuous swept surfaces
+    // with brushed-metal gradients, inner shadows, and molded acrylic lane guides)
+    // instead of jagged overlapping line traces.
     p->save();
 
-    auto drawGroove = [&](const QPainterPath &path, double width, const QColor &sheen) {
-        // Outer metallic bevel lip.
-        p->setBrush(Qt::NoBrush);
-        p->setPen(QPen(QColor("#2b3446"), width + 5.0, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
-        p->drawPath(path);
-        // Deep recessed brushed-steel channel bed.
-        p->setPen(QPen(QColor("#0a0d14"), width, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
-        p->drawPath(path);
-        // Subtle metallic center reflection ridge along the rolling floor.
-        QColor centerCol = sheen;
-        centerCol.setAlpha(46);
-        p->setPen(QPen(centerCol, width * 0.34, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
-        p->drawPath(path);
+    auto drawMilledChannel = [&](const QVector<QPointF> &rawPts, double halfWidth, const QColor &tint) {
+        const auto pts = smoothSpline(rawPts, 6);
+        const QPolygonF outerPoly = buildRibbonPolygon(pts, halfWidth + 2.5);
+        const QPolygonF bedPoly = buildRibbonPolygon(pts, halfWidth);
+        const QPolygonF groovePoly = buildRibbonPolygon(pts, halfWidth * 0.48);
+
+        // Soft outer metallic housing bezel.
+        p->setPen(QPen(QColor(150, 175, 210, 55), 1.2));
+        p->setBrush(QColor(12, 16, 24, 195));
+        p->drawPolygon(outerPoly);
+
+        // Recessed brushed-gunmetal trough bed.
+        p->setPen(Qt::NoPen);
+        p->setBrush(QColor(6, 8, 13, 220));
+        p->drawPolygon(bedPoly);
+
+        // Smooth center brushed-metal highlight running along the ball rolling line.
+        QColor sheen = tint;
+        sheen.setAlpha(28);
+        p->setBrush(sheen);
+        p->drawPolygon(groovePoly);
     };
 
-    // 1. Plunger shooter lane trough (right side).
+    // 1. Plunger Shooter Lane (clean vertical milled steel trough on right).
     {
-        QPainterPath shooter;
-        shooter.moveTo(505.0, 982.0);
-        shooter.lineTo(505.0, 232.0);
-        drawGroove(shooter, 32.0, QColor("#9fb0c9"));
+        QRectF chute(487.0, 232.0, 36.0, 752.0);
+        QLinearGradient sg(chute.left(), 0, chute.right(), 0);
+        sg.setColorAt(0.0, QColor(4, 6, 10, 235));
+        sg.setColorAt(0.22, QColor(22, 28, 40, 220));
+        sg.setColorAt(0.5, QColor(36, 44, 60, 210));
+        sg.setColorAt(0.78, QColor(20, 26, 38, 220));
+        sg.setColorAt(1.0, QColor(4, 6, 10, 235));
+        p->setBrush(sg);
+        p->setPen(Qt::NoPen);
+        p->drawRect(chute);
     }
 
-    // 2. Top arch & Left Orbit 88 MPH Speed-Trap channel.
+    // 2. Smooth Continuous Top Arch & Left Orbit Speed-Trap Channel.
     {
-        QPainterPath orbit;
-        for (int i = 0; i <= 36; ++i) {
-            const double deg = -180.0 * (static_cast<double>(i) / 36.0);
+        QVector<QPointF> archPts;
+        for (int i = 0; i <= 28; ++i) {
+            const double deg = -180.0 * (static_cast<double>(i) / 28.0);
             const double rad = deg * M_PI / 180.0;
-            const QPointF pt(271.0 + std::cos(rad) * 234.0, 240.0 + std::sin(rad) * 202.0);
-            if (i == 0)
-                orbit.moveTo(pt);
-            else
-                orbit.lineTo(pt);
+            archPts.append({271.0 + std::cos(rad) * 235.0, 240.0 + std::sin(rad) * 203.0});
         }
-        orbit.lineTo(37.0, 328.0);
-        drawGroove(orbit, 32.0, cyan);
+        archPts.append({36.0, 290.0});
+        archPts.append({36.0, 330.0});
+        drawMilledChannel(archPts, 17.0, cyan);
     }
 
-    // 3. Top F-L-X Rollover channel grooves.
+    // 3. Top F-L-X Rollover Channels: recessed acrylic-framed lane beds.
     for (double lx : {201.0, 255.0, 309.0}) {
-        QPainterPath lane;
-        lane.moveTo(lx, 96.0);
-        lane.lineTo(lx, 162.0);
-        drawGroove(lane, 38.0, accent);
+        QRectF groove(lx - 21.0, 94.0, 42.0, 68.0);
+        QLinearGradient lg(groove.left(), 0, groove.right(), 0);
+        lg.setColorAt(0.0, QColor(6, 8, 12, 215));
+        lg.setColorAt(0.5, QColor(26, 34, 48, 175));
+        lg.setColorAt(1.0, QColor(6, 8, 12, 215));
+        p->setBrush(lg);
+        p->setPen(QPen(QColor(accent.red(), accent.green(), accent.blue(), 42), 1.0));
+        p->drawRoundedRect(groove, 12.0, 12.0);
     }
 
-    // 4. Upper-Right Flipper feed channel.
-    {
-        QPainterPath upperFeed;
-        upperFeed.moveTo(476.0, 344.0);
-        upperFeed.lineTo(458.0, 428.0);
-        upperFeed.lineTo(446.0, 456.0);
-        drawGroove(upperFeed, 26.0, cyan);
-    }
+    // 4. Upper-Right Flipper Feed Channel.
+    drawMilledChannel({{480.0, 338.0}, {468.0, 400.0}, {456.0, 448.0}}, 14.0, cyan);
 
-    // 5. Left & Right Outlane chutes.
-    {
-        QPainterPath leftOut;
-        leftOut.moveTo(36.0, 728.0);
-        leftOut.lineTo(36.0, 842.0);
-        leftOut.lineTo(166.0, 932.0);
-        drawGroove(leftOut, 30.0, accent);
+    // 5. Smooth Continuous Left & Right Outlane + Inlane Channels.
+    drawMilledChannel({{36.0, 728.0}, {36.0, 834.0}, {98.0, 886.0}, {166.0, 934.0}}, 16.0, accent);
+    drawMilledChannel({{468.0, 694.0}, {468.0, 834.0}, {406.0, 886.0}, {338.0, 934.0}}, 16.0, QColor("#8fa1bd"));
+    drawMilledChannel({{73.0, 710.0}, {73.0, 788.0}, {108.0, 822.0}, {146.0, 854.0}}, 16.5, accent);
+    drawMilledChannel({{431.0, 710.0}, {431.0, 788.0}, {396.0, 822.0}, {358.0, 854.0}}, 16.5, accent);
 
-        QPainterPath rightOut;
-        rightOut.moveTo(468.0, 692.0);
-        rightOut.lineTo(468.0, 842.0);
-        rightOut.lineTo(338.0, 932.0);
-        drawGroove(rightOut, 30.0, QColor("#8a9ab5"));
-    }
+    // Molded translucent acrylic lane dividers (F-L-X fins & inlane dividers).
+    auto drawAcrylicFin = [&](QPointF a, QPointF b) {
+        p->setPen(QPen(QColor(0, 0, 0, 150), 10.0, Qt::SolidLine, Qt::RoundCap));
+        p->drawLine(QPointF(a.x() + 1.5, a.y() + 2.0), QPointF(b.x() + 1.5, b.y() + 2.0));
+        p->setPen(QPen(QColor("#2c384e"), 8.0, Qt::SolidLine, Qt::RoundCap));
+        p->drawLine(a, b);
+        QColor edge = accent;
+        edge.setAlpha(155);
+        p->setPen(QPen(edge, 3.2, Qt::SolidLine, Qt::RoundCap));
+        p->drawLine(a, b);
+        p->setPen(QPen(QColor(255, 255, 255, 190), 1.1, Qt::SolidLine, Qt::RoundCap));
+        p->drawLine(a, b);
+    };
+    drawAcrylicFin({174, 102}, {174, 160});
+    drawAcrylicFin({228, 92}, {228, 160});
+    drawAcrylicFin({282, 92}, {282, 160});
+    drawAcrylicFin({336, 102}, {336, 160});
+    drawAcrylicFin({54, 736}, {54, 793});
+    drawAcrylicFin({450, 694}, {450, 793});
 
-    // 6. Left & Right Inlane chutes feeding cleanly onto the conic flippers.
-    {
-        QPainterPath leftIn;
-        leftIn.moveTo(73.0, 710.0);
-        leftIn.lineTo(73.0, 796.0);
-        leftIn.lineTo(148.0, 856.0);
-        drawGroove(leftIn, 32.0, accent);
-
-        QPainterPath rightIn;
-        rightIn.moveTo(431.0, 710.0);
-        rightIn.lineTo(431.0, 796.0);
-        rightIn.lineTo(356.0, 856.0);
-        drawGroove(rightIn, 32.0, accent);
-    }
-
-    // Recessed dark center drain apron pocket beneath the bottom flippers.
+    // Lower brushed-metal cabinet apron wings.
     QPolygonF apronL({{18, 844}, {162, 940}, {190, 998}, {18, 998}});
     QPolygonF apronR({{486, 844}, {342, 940}, {314, 998}, {486, 998}});
     QLinearGradient apronGrad(0, 844, 0, 998);
-    apronGrad.setColorAt(0.0, QColor("#151a26"));
-    apronGrad.setColorAt(1.0, QColor("#090b10"));
+    apronGrad.setColorAt(0.0, QColor("#181e2c"));
+    apronGrad.setColorAt(0.4, QColor("#0f131d"));
+    apronGrad.setColorAt(1.0, QColor("#07090e"));
     p->setBrush(apronGrad);
-    p->setPen(QPen(QColor("#2c364a"), 1.2));
+    p->setPen(QPen(QColor("#38465e"), 1.5));
     p->drawPolygon(apronL);
     p->drawPolygon(apronR);
 
     p->restore();
 }
 
-void PlayfieldItem::drawTimeSector(QPainter *p, const QColor &accent, const QColor &cyan) const {
-    if (!m_backend)
-        return;
-
-    // Visually encloses the upper chamber ("TIME SECTOR") with a subtle recessed
-    // metallic boundary plate, era-tinted rim lighting, and a central Flux Gate
-    // portal separating the Upper Time Sector from the Lower Cybertruck playfield.
+void PlayfieldItem::drawTimeSectorStatic(QPainter *p, const QColor &accent, const QColor &cyan,
+                                         const QString &era) const {
     p->save();
-    const QColor sectorCol = m_backend->timeEra() == "1955" ? QColor("#FF9500")
-                           : m_backend->timeEra() == "2085" ? cyan
-                                                            : accent;
+    const QColor sectorCol = era == "1955" ? QColor("#FF9500")
+                           : era == "2085" ? cyan
+                                           : accent;
 
-    // Translucent upper region atmospheric plate.
-    QPainterPath upperZone;
-    upperZone.moveTo(18.0, 408.0);
-    upperZone.lineTo(18.0, 240.0);
-    for (int i = 0; i <= 24; ++i) {
-        const double deg = -180.0 + 180.0 * (static_cast<double>(i) / 24.0);
-        const double rad = deg * M_PI / 180.0;
-        upperZone.lineTo(271.0 + std::cos(rad) * 215.0, 240.0 + std::sin(rad) * 185.0);
-    }
-    upperZone.lineTo(486.0, 346.0);
-    upperZone.lineTo(452.0, 466.0);
-    upperZone.lineTo(356.0, 452.0);
-    upperZone.lineTo(188.0, 450.0);
-    upperZone.lineTo(100.0, 422.0);
-    upperZone.closeSubpath();
-
-    QColor plateFill = sectorCol;
-    plateFill.setAlpha(14);
-    p->setBrush(plateFill);
-    QColor plateRim = sectorCol;
-    plateRim.setAlpha(72);
-    p->setPen(QPen(plateRim, 1.4, Qt::DashLine));
-    p->drawPath(upperZone);
-
-    // Metallic Time Sector Bulkhead trim along (18, 408) -> (100, 422) -> (188, 458).
+    // Subtle enclosed Time Sector rim plate & beveled metallic bulkhead.
     QPainterPath bulkhead;
     bulkhead.moveTo(18.0, 408.0);
     bulkhead.lineTo(100.0, 422.0);
     bulkhead.lineTo(188.0, 458.0);
     p->setBrush(Qt::NoBrush);
-    p->setPen(QPen(QColor("#0a0c12"), 10.0, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    p->setPen(QPen(QColor(0, 0, 0, 175), 11.5, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
     p->drawPath(bulkhead);
-    p->setPen(QPen(QColor("#52607a"), 6.0, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    p->setPen(QPen(QColor("#4c5a74"), 6.5, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
     p->drawPath(bulkhead);
-    p->setPen(QPen(sectorCol, 2.0, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    p->setPen(QPen(sectorCol, 2.2, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
     p->drawPath(bulkhead);
 
-    // Glowing Flux Gate threshold markers across the center opening (194..352).
-    const double pulse = 0.45 + 0.45 * std::sin(m_backend->fluxPulse() * 2.0);
+    // Subtle glowing Flux Gate threshold line across center opening.
     QColor gateCol = sectorCol;
-    gateCol.setAlphaF(0.28 + 0.35 * pulse);
-    p->setPen(QPen(gateCol, 2.0, Qt::DotLine));
+    gateCol.setAlpha(115);
+    p->setPen(QPen(gateCol, 1.8, Qt::DotLine));
     p->drawLine(QPointF(196.0, 452.0), QPointF(352.0, 452.0));
 
-    // Engraved "TIME SECTOR" badge on the bulkhead entrance.
     QFont tf("monospace");
     tf.setPixelSize(8);
     tf.setBold(true);
     p->setFont(tf);
     QColor labelCol = sectorCol;
-    labelCol.setAlpha(205);
+    labelCol.setAlpha(215);
     p->setPen(labelCol);
     p->drawText(QRectF(196.0, 412.0, 156.0, 14.0), Qt::AlignCenter,
-                QString("TIME SECTOR  •  %1").arg(m_backend->timeEra()));
-
+                QString("TIME SECTOR  •  %1").arg(era));
     p->restore();
 }
 
-void PlayfieldItem::drawSpinner(QPainter *p, const QColor &accent, const QColor &cyan) const {
-    if (!m_backend)
-        return;
-    const auto &sp = m_backend->physics().spinner();
-    const QPointF mid = (sp.a + sp.b) * 0.5;
-    const double dx = sp.b.x() - sp.a.x();
-    const double dy = sp.b.y() - sp.a.y();
-    const double angleDeg = std::atan2(dy, dx) * 180.0 / M_PI;
-    const double halfW = std::hypot(dx, dy) * 0.5;
-
-    p->save();
-    p->translate(mid);
-    p->rotate(angleDeg);
-
-    // Overhead chrome spinner mounting wire & twin posts.
-    p->setPen(QPen(QColor("#8ea2bd"), 2.0));
-    p->drawLine(QPointF(-halfW, 0.0), QPointF(halfW, 0.0));
-
-    // Perspective-foreshortened spinning steel blade (cos(angle) gives 3D flip!).
-    const double projH = std::max(2.0, std::abs(std::cos(sp.angle)) * 11.0);
-    QColor bladeCol = sp.flash > 0.1 ? QColor("#FFFFFF") : (sp.angularVel > 5.0 ? cyan : QColor("#b8c7dc"));
-    QLinearGradient bladeGrad(0, -projH, 0, projH);
-    bladeGrad.setColorAt(0.0, bladeCol.lighter(125));
-    bladeGrad.setColorAt(0.5, bladeCol);
-    bladeGrad.setColorAt(1.0, QColor("#364154"));
-    p->setBrush(bladeGrad);
-    p->setPen(QPen(sp.flash > 0.1 ? accent : QColor("#eef4ff"), 1.2));
-    p->drawRoundedRect(QRectF(-halfW + 3.0, -projH, (halfW - 3.0) * 2.0, projH * 2.0), 2.0, 2.0);
-
-    // Mini lightning stripe across spinner plate.
-    if (projH > 4.5) {
-        p->setPen(QPen(accent, 1.5));
-        p->drawLine(QPointF(-halfW + 6.0, 0.0), QPointF(halfW - 6.0, 0.0));
-    }
-
-    p->restore();
-
-    drawChromePost(p, sp.a, 4.5, accent);
-    drawChromePost(p, sp.b, 4.5, accent);
-
-    // Compact callout label.
-    p->save();
-    QFont sf("monospace");
-    sf.setPixelSize(8);
-    sf.setBold(true);
-    p->setFont(sf);
-    p->setPen(sp.flash > 0.1 ? QColor("#ffffff") : cyan);
-    p->drawText(QRectF(mid.x() - 32, mid.y() + 14, 64, 12), Qt::AlignCenter, QStringLiteral("SPINNER"));
-    p->restore();
-}
-
-void PlayfieldItem::drawFluxCore(QPainter *p, const QColor &accent, const QColor &cyan) const {
-    if (!m_backend)
-        return;
-
-    const QPointF center(252.0, 488.0);
-    const double pulse = 0.55 + 0.45 * std::sin(m_backend->fluxPulse());
-    const int chapter = m_backend->storyChapter();
-
-    p->save();
-    // Outer ambient flux glow.
-    QRadialGradient glow(center, 96.0);
-    QColor g0 = m_backend->multiballActive() ? cyan : accent;
-    g0.setAlphaF(0.20 + 0.14 * pulse);
-    glow.setColorAt(0.0, g0);
-    glow.setColorAt(1.0, Qt::transparent);
-    p->setBrush(glow);
-    p->setPen(Qt::NoPen);
-    p->drawEllipse(center, 96.0, 96.0);
-
-    // Octagonal Flux Capacitor housing.
-    QPainterPath oct;
-    for (int i = 0; i < 8; ++i) {
-        const double a = (i * 45.0 + 22.5) * M_PI / 180.0;
-        const QPointF pt(center.x() + std::cos(a) * 56.0, center.y() + std::sin(a) * 56.0);
-        if (i == 0)
-            oct.moveTo(pt);
-        else
-            oct.lineTo(pt);
-    }
-    oct.closeSubpath();
-    p->setBrush(QColor("#141824"));
-    QColor border = accent;
-    border.setAlpha(155);
-    p->setPen(QPen(border, 2.0));
-    p->drawPath(oct);
-
-    // Iconic Y-shaped Flux Capacitor plasma channels.
-    const QPointF topLeft(center.x() - 28.0, center.y() - 24.0);
-    const QPointF topRight(center.x() + 28.0, center.y() - 24.0);
-    const QPointF bottom(center.x(), center.y() + 34.0);
-
-    QColor beamOuter = accent;
-    beamOuter.setAlphaF(0.35 + 0.45 * pulse);
-    p->setPen(QPen(beamOuter, 8.0, Qt::SolidLine, Qt::RoundCap));
-    p->drawLine(topLeft, center);
-    p->drawLine(topRight, center);
-    p->drawLine(bottom, center);
-
-    QColor beamCore = QColor("#FFFFFF");
-    beamCore.setAlphaF(0.65 + 0.35 * pulse);
-    p->setPen(QPen(beamCore, 2.5, Qt::SolidLine, Qt::RoundCap));
-    p->drawLine(topLeft, center);
-    p->drawLine(topRight, center);
-    p->drawLine(bottom, center);
-
-    // 5 Chapter progress insert LEDs curving beneath the Flux Core.
-    QFont ledFont("monospace");
-    ledFont.setPixelSize(11);
-    ledFont.setBold(true);
-    p->setFont(ledFont);
-    for (int i = 1; i <= 5; ++i) {
-        const double angleDeg = 148.0 - (i - 1) * 29.0;
-        const double rad = angleDeg * M_PI / 180.0;
-        const QPointF pt(center.x() + std::cos(rad) * 76.0, center.y() + std::sin(rad) * 76.0);
-        const bool completed = i < chapter;
-        const bool active = i == chapter;
-        QColor fill = completed ? accent : (active ? cyan : QColor("#1c2230"));
-        if (active)
-            fill.setAlphaF(0.55 + 0.45 * pulse);
-        p->setBrush(fill);
-        p->setPen(QPen(active || completed ? QColor("#FFFFFF") : QColor("#384257"), 1.4));
-        p->drawEllipse(pt, 11.0, 11.0);
-        p->setPen(completed || active ? QColor("#090b10") : QColor("#8e9bb4"));
-        p->drawText(QRectF(pt.x() - 11.0, pt.y() - 11.0, 22.0, 22.0), Qt::AlignCenter, QString::number(i));
-    }
-
-    // Story Loop badge inside top of Flux Core.
-    if (m_backend->storyLoop() > 1) {
-        QFont loopFont("monospace");
-        loopFont.setPixelSize(10);
-        loopFont.setBold(true);
-        p->setFont(loopFont);
-        p->setPen(accent);
-        p->drawText(QRectF(center.x() - 40, center.y() - 46, 80, 16), Qt::AlignCenter,
-                    QString("LOOP %1").arg(m_backend->storyLoop()));
-    }
-    p->restore();
-}
-
-void PlayfieldItem::drawCybertruckArt(QPainter *p, const QColor &accent, const QColor &cyan, int speedMph) const {
-    // Inlaid Playfield Digital Time Circuits & Speedometer ("00 -> 88 MPH") +
-    // electric tire trails under the painted Cybertruck artwork.
-    const double cx = 252.0;
-    const double cy = 720.0;
-    const double charge = qBound(0.0, speedMph / 88.0, 1.0);
-
-    p->save();
-
-    // Glowing twin tire tracks when speed builds up (flame/electric trails at 88 MPH).
-    if (charge > 0.10) {
-        QLinearGradient trailGrad(cx, cy + 16.0, cx, cy + 110.0);
-        QColor t0 = speedMph >= 88 ? QColor("#FF9500") : accent;
-        t0.setAlphaF(0.65 * charge);
-        QColor t1 = cyan;
-        t1.setAlphaF(0.0);
-        trailGrad.setColorAt(0.0, t0);
-        trailGrad.setColorAt(1.0, t1);
-        p->setPen(QPen(QBrush(trailGrad), 5.0 + 3.5 * charge, Qt::SolidLine, Qt::RoundCap));
-        p->drawLine(QPointF(cx - 42.0, cy + 16.0), QPointF(cx - 58.0, cy + 104.0));
-        p->drawLine(QPointF(cx + 42.0, cy + 16.0), QPointF(cx + 58.0, cy + 104.0));
-    }
-
-    // Fallback vector Cybertruck if artwork failed to load.
-    if (m_bgArt.isNull()) {
-        QPolygonF body;
-        body << QPointF(cx - 76.0, cy - 26.0)
-             << QPointF(cx - 70.0, cy - 44.0)
-             << QPointF(cx - 6.0, cy - 70.0)
-             << QPointF(cx + 76.0, cy - 50.0)
-             << QPointF(cx + 78.0, cy - 26.0);
-        p->setBrush(QColor("#3c4658"));
-        p->setPen(QPen(accent, 1.8));
-        p->drawPolygon(body);
-    }
-
-    // Inlaid Playfield Digital Time-Circuits Speedometer ("00 -> 88 MPH" + Active Era).
-    QRectF speedBox(cx - 76.0, cy + 28.0, 152.0, 26.0);
-    p->setBrush(QColor("#dd0a0d14"));
-    const QColor eraCol = (m_backend && m_backend->timeEra() == "2085") ? cyan
-                        : (m_backend && m_backend->timeEra() == "1955") ? QColor("#FF9500")
-                                                                        : accent;
-    p->setPen(QPen(speedMph >= 88 ? QColor("#FF9500") : eraCol, 1.8));
-    p->drawRoundedRect(speedBox, 4.0, 4.0);
-
-    QFont spdFont("monospace");
-    spdFont.setPixelSize(13);
-    spdFont.setBold(true);
-    p->setFont(spdFont);
-    const QString eraStr = m_backend ? m_backend->timeEra() : QStringLiteral("1985");
-    p->setPen(speedMph >= 88 ? QColor("#FF9500") : eraCol);
-    p->drawText(speedBox, Qt::AlignCenter,
-                QString("%1  •  %2 MPH").arg(eraStr).arg(speedMph, 2, 10, QLatin1Char('0')));
-
-    // "FLUX SHIELD" Ball Save insert between the bottom flippers.
-    if (m_backend && m_backend->ballSaveActive()) {
-        const double blink = 0.5 + 0.5 * std::sin(m_backend->fluxPulse() * 3.0);
-        QColor shieldCol = cyan;
-        shieldCol.setAlphaF(0.45 + 0.55 * blink);
-        QRectF shieldRect(cx - 50.0, 816.0, 100.0, 22.0);
-        p->setBrush(QColor("#e00d131d"));
-        p->setPen(QPen(shieldCol, 2.0));
-        p->drawRoundedRect(shieldRect, 4.0, 4.0);
-        QFont sf("monospace");
-        sf.setPixelSize(10);
-        sf.setBold(true);
-        p->setFont(sf);
-        p->setPen(shieldCol);
-        p->drawText(shieldRect, Qt::AlignCenter, QStringLiteral("FLUX SHIELD"));
-    }
-
-    p->restore();
-}
-
-void PlayfieldItem::drawHabitrail(QPainter *p, const QVector<QPointF> &pts, const QColor &railTint,
+void PlayfieldItem::drawHabitrail(QPainter *p, const QVector<QPointF> &rawPts, const QColor &railTint,
                                   const QColor &glowColor, double glow) const {
-    if (pts.size() < 2)
+    if (rawPts.size() < 2)
         return;
 
-    // Build parallel left/right chrome wireform rails offset +-9.5px from centerline,
-    // plus cast shadow underneath and structural cross-rungs like a real habitrail ramp!
-    QPainterPath centerPath, leftRail, rightRail;
+    // Smooth Catmull-Rom curve produces authentic bent chrome pinball wireforms!
+    const auto pts = smoothSpline(rawPts, 8);
     const double halfTrack = 9.5;
     QVector<QPointF> leftPts, rightPts;
     leftPts.reserve(pts.size());
     rightPts.reserve(pts.size());
 
+    QPainterPath centerPath, leftRail, rightRail;
     for (int i = 0; i < pts.size(); ++i) {
         const QPointF prev = pts[std::max(0, i - 1)];
         const QPointF next = pts[std::min(static_cast<int>(pts.size()) - 1, i + 1)];
@@ -556,64 +374,285 @@ void PlayfieldItem::drawHabitrail(QPainter *p, const QVector<QPointF> &pts, cons
     p->save();
     p->setBrush(Qt::NoBrush);
 
-    // 1. Cast drop shadow on playfield below so the wireform clearly floats elevated.
+    // 1. Soft elevated drop shadow onto the playfield below.
     p->save();
     p->translate(7.0, 11.0);
-    p->setPen(QPen(QColor(0, 0, 0, 105), 22.0, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    p->setPen(QPen(QColor(0, 0, 0, 95), 22.0, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
     p->drawPath(centerPath);
     p->restore();
 
-    // 2. Translucent tinted plexiglass / brushed-steel ramp floor bed.
+    // 2. Smooth translucent smoked-plexiglass ramp floor.
     QColor bed = glowColor;
-    bed.setAlphaF(0.11 + 0.22 * glow);
+    bed.setAlphaF(0.10 + 0.22 * glow);
     p->setPen(QPen(bed, 19.0, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
     p->drawPath(centerPath);
 
-    // 3. Structural wireform cross-rungs / U-brackets along the track.
+    // 3. Evenly spaced brushed-steel cross-rungs along the smooth curve.
     QColor rungCol = railTint;
-    rungCol.setAlpha(155);
-    p->setPen(QPen(rungCol, 2.0, Qt::SolidLine, Qt::RoundCap));
-    for (int i = 0; i + 1 < pts.size(); ++i) {
-        const double segLen = std::hypot(pts[i + 1].x() - pts[i].x(), pts[i + 1].y() - pts[i].y());
-        const int rungs = std::max(1, static_cast<int>(segLen / 34.0));
-        for (int r = 0; r < rungs; ++r) {
-            const double u = static_cast<double>(r) / rungs;
-            const QPointF pL = leftPts[i] + (leftPts[i + 1] - leftPts[i]) * u;
-            const QPointF pR = rightPts[i] + (rightPts[i + 1] - rightPts[i]) * u;
-            p->drawLine(pL, pR);
+    rungCol.setAlpha(145);
+    p->setPen(QPen(rungCol, 1.9, Qt::SolidLine, Qt::RoundCap));
+    double accumDist = 0.0;
+    for (int i = 1; i < pts.size(); ++i) {
+        accumDist += std::hypot(pts[i].x() - pts[i - 1].x(), pts[i].y() - pts[i - 1].y());
+        if (accumDist >= 32.0) {
+            accumDist = 0.0;
+            p->drawLine(leftPts[i], rightPts[i]);
         }
     }
 
-    // 4. Twin 3D chrome cylindrical wire rails (dark backing + metallic body + bright glint).
-    const QColor bodyCol = glow > 0.08 ? glowColor : railTint;
+    // 4. Twin 3D chrome cylindrical wireform rails with bright top specular highlight.
+    const QColor bodyCol = glow > 0.12 ? glowColor : railTint;
     for (const auto &rail : {leftRail, rightRail}) {
-        p->setPen(QPen(QColor("#141a26"), 4.6, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        p->setPen(QPen(QColor("#111722"), 5.0, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
         p->drawPath(rail);
-        p->setPen(QPen(bodyCol, 2.8, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        p->setPen(QPen(bodyCol, 3.0, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
         p->drawPath(rail);
-        p->setPen(QPen(QColor(255, 255, 255, 190), 1.0, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        p->setPen(QPen(QColor(255, 255, 255, 210), 1.0, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
         p->drawPath(rail);
     }
-
     p->restore();
 }
 
-void PlayfieldItem::drawRamp(QPainter *p, const QColor &accent, const QColor &cyan) const {
+void PlayfieldItem::drawStaticRailsAndPosts(QPainter *p, const QColor &accent) const {
     if (!m_backend)
         return;
-    const auto &pts = m_backend->physics().rampPath();
-    if (pts.size() < 2)
+    const auto &phys = m_backend->physics();
+    p->save();
+
+    // Raised 3D brushed-steel playfield rails.
+    for (const auto &wall : phys.walls()) {
+        if (wall.oneWay) {
+            p->setPen(QPen(QColor("#8ea2bd"), 2.2, Qt::DashLine));
+            p->drawLine(wall.a, wall.b);
+            drawChromePost(p, wall.a, 4.5, accent);
+            continue;
+        }
+        if (wall.isSlingshot)
+            continue; // Slingshot elastic bands render dynamically for impact flash.
+
+        p->setPen(QPen(QColor(0, 0, 0, 140), 6.8, Qt::SolidLine, Qt::RoundCap));
+        p->drawLine(QPointF(wall.a.x() + 1.5, wall.a.y() + 2.0), QPointF(wall.b.x() + 1.5, wall.b.y() + 2.0));
+        p->setPen(QPen(QColor("#38455c"), 5.0, Qt::SolidLine, Qt::RoundCap));
+        p->drawLine(wall.a, wall.b);
+        p->setPen(QPen(QColor("#c4d3e8"), 1.7, Qt::SolidLine, Qt::RoundCap));
+        p->drawLine(wall.a, wall.b);
+    }
+
+    // Bolted chrome posts with rubber sleeves on key lane tips & slingshot corners.
+    for (const QPointF &post : QVector<QPointF>{
+             {174, 102}, {228, 92}, {282, 92}, {336, 102},
+             {174, 160}, {228, 160}, {282, 160}, {336, 160},
+             {54, 736}, {450, 694},
+             {92, 694}, {92, 786}, {148, 822},
+             {412, 694}, {412, 786}, {356, 822},
+             {188, 458}, {108, 344}}) {
+        drawChromePost(p, post, 5.0, accent);
+    }
+    p->restore();
+}
+
+void PlayfieldItem::ensureStaticCache(int pixelW, int pixelH, double scale, double offsetX, double offsetY,
+                                      const QColor &accent, const QColor &cyan, const QString &era) {
+    const QSize targetSize(pixelW, pixelH);
+    if (!m_staticCache.isNull() && m_cacheSize == targetSize && m_cacheAccent == accent &&
+        m_cacheRadius == m_cornerRadius && m_cacheEra == era) {
+        return;
+    }
+
+    m_staticCache = QImage(targetSize, QImage::Format_ARGB32_Premultiplied);
+    m_staticCache.fill(QColor("#0b0c10"));
+
+    QPainter cp(&m_staticCache);
+    cp.setRenderHint(QPainter::Antialiasing, true);
+    cp.setRenderHint(QPainter::SmoothPixmapTransform, true);
+    cp.translate(offsetX, offsetY);
+    cp.scale(scale, scale);
+
+    QPainterPath clipPath;
+    clipPath.addRoundedRect(QRectF(0, 0, TableMetrics::Width, TableMetrics::Height), m_cornerRadius, m_cornerRadius);
+    cp.setClipPath(clipPath);
+
+    drawBackgroundArt(&cp, accent, cyan, era);
+    drawBallChannels(&cp, accent, cyan);
+    drawTimeSectorStatic(&cp, accent, cyan, era);
+    drawStaticRailsAndPosts(&cp, accent);
+
+    if (m_backend) {
+        const auto &phys = m_backend->physics();
+        // Pre-render the base smooth chrome habitrail wireforms into the static cache!
+        drawHabitrail(&cp, phys.rampPath(), QColor("#b8c8df"), accent, 0.05);
+        const QColor portalCol = era == "1955" ? QColor("#FF9500") : cyan;
+        drawHabitrail(&cp, phys.portalRampPath(), portalCol.lighter(115), portalCol, 0.08);
+    }
+
+    // Crisp outer cabinet border in Omarchy accent.
+    QColor frameCol = accent;
+    frameCol.setAlpha(120);
+    cp.setBrush(Qt::NoBrush);
+    cp.setPen(QPen(frameCol, 2.0));
+    cp.drawRoundedRect(QRectF(1.0, 1.0, TableMetrics::Width - 2.0, TableMetrics::Height - 2.0),
+                       m_cornerRadius, m_cornerRadius);
+
+    m_cacheSize = targetSize;
+    m_cacheAccent = accent;
+    m_cacheRadius = m_cornerRadius;
+    m_cacheEra = era;
+}
+
+void PlayfieldItem::drawFluxCore(QPainter *p, const QColor &accent, const QColor &cyan) const {
+    if (!m_backend)
         return;
 
+    const QPointF center(252.0, 488.0);
+    const double pulse = 0.55 + 0.45 * std::sin(m_backend->fluxPulse());
+    const int chapter = m_backend->storyChapter();
+
+    p->save();
+    QRadialGradient glow(center, 92.0);
+    QColor g0 = m_backend->multiballActive() ? cyan : accent;
+    g0.setAlphaF(0.18 + 0.14 * pulse);
+    glow.setColorAt(0.0, g0);
+    glow.setColorAt(1.0, Qt::transparent);
+    p->setBrush(glow);
+    p->setPen(Qt::NoPen);
+    p->drawEllipse(center, 92.0, 92.0);
+
+    // Octagonal Flux Capacitor housing.
+    QPainterPath oct;
+    for (int i = 0; i < 8; ++i) {
+        const double a = (i * 45.0 + 22.5) * M_PI / 180.0;
+        const QPointF pt(center.x() + std::cos(a) * 54.0, center.y() + std::sin(a) * 54.0);
+        if (i == 0)
+            oct.moveTo(pt);
+        else
+            oct.lineTo(pt);
+    }
+    oct.closeSubpath();
+    p->setBrush(QColor(16, 20, 32, 215));
+    QColor border = accent;
+    border.setAlpha(165);
+    p->setPen(QPen(border, 2.0));
+    p->drawPath(oct);
+
+    // Y-shaped Flux Capacitor plasma channels.
+    const QPointF topLeft(center.x() - 26.0, center.y() - 22.0);
+    const QPointF topRight(center.x() + 26.0, center.y() - 22.0);
+    const QPointF bottom(center.x(), center.y() + 32.0);
+
+    QColor beamOuter = accent;
+    beamOuter.setAlphaF(0.35 + 0.45 * pulse);
+    p->setPen(QPen(beamOuter, 7.5, Qt::SolidLine, Qt::RoundCap));
+    p->drawLine(topLeft, center);
+    p->drawLine(topRight, center);
+    p->drawLine(bottom, center);
+
+    QColor beamCore = QColor("#FFFFFF");
+    beamCore.setAlphaF(0.65 + 0.35 * pulse);
+    p->setPen(QPen(beamCore, 2.4, Qt::SolidLine, Qt::RoundCap));
+    p->drawLine(topLeft, center);
+    p->drawLine(topRight, center);
+    p->drawLine(bottom, center);
+
+    // 5 Chapter progress insert LEDs curving beneath the Flux Core.
+    QFont ledFont("monospace");
+    ledFont.setPixelSize(11);
+    ledFont.setBold(true);
+    p->setFont(ledFont);
+    for (int i = 1; i <= 5; ++i) {
+        const double angleDeg = 148.0 - (i - 1) * 29.0;
+        const double rad = angleDeg * M_PI / 180.0;
+        const QPointF pt(center.x() + std::cos(rad) * 74.0, center.y() + std::sin(rad) * 74.0);
+        const bool completed = i < chapter;
+        const bool active = i == chapter;
+        QColor fill = completed ? accent : (active ? cyan : QColor("#1c2230"));
+        if (active)
+            fill.setAlphaF(0.55 + 0.45 * pulse);
+        p->setBrush(fill);
+        p->setPen(QPen(active || completed ? QColor("#FFFFFF") : QColor("#384257"), 1.4));
+        p->drawEllipse(pt, 11.0, 11.0);
+        p->setPen(completed || active ? QColor("#090b10") : QColor("#8e9bb4"));
+        p->drawText(QRectF(pt.x() - 11.0, pt.y() - 11.0, 22.0, 22.0), Qt::AlignCenter, QString::number(i));
+    }
+
+    if (m_backend->storyLoop() > 1) {
+        QFont loopFont("monospace");
+        loopFont.setPixelSize(10);
+        loopFont.setBold(true);
+        p->setFont(loopFont);
+        p->setPen(accent);
+        p->drawText(QRectF(center.x() - 40, center.y() - 44, 80, 16), Qt::AlignCenter,
+                    QString("LOOP %1").arg(m_backend->storyLoop()));
+    }
+    p->restore();
+}
+
+void PlayfieldItem::drawCybertruckOverlay(QPainter *p, const QColor &accent, const QColor &cyan, int speedMph) const {
+    const double cx = 252.0;
+    const double cy = 720.0;
+    const double charge = qBound(0.0, speedMph / 88.0, 1.0);
+
+    p->save();
+    if (charge > 0.10) {
+        QLinearGradient trailGrad(cx, cy + 16.0, cx, cy + 110.0);
+        QColor t0 = speedMph >= 88 ? QColor("#FF9500") : accent;
+        t0.setAlphaF(0.65 * charge);
+        QColor t1 = cyan;
+        t1.setAlphaF(0.0);
+        trailGrad.setColorAt(0.0, t0);
+        trailGrad.setColorAt(1.0, t1);
+        p->setPen(QPen(QBrush(trailGrad), 5.0 + 3.5 * charge, Qt::SolidLine, Qt::RoundCap));
+        p->drawLine(QPointF(cx - 42.0, cy + 16.0), QPointF(cx - 58.0, cy + 104.0));
+        p->drawLine(QPointF(cx + 42.0, cy + 16.0), QPointF(cx + 58.0, cy + 104.0));
+    }
+
+    QRectF speedBox(cx - 76.0, cy + 28.0, 152.0, 26.0);
+    p->setBrush(QColor("#dd0a0d14"));
+    const QColor eraCol = (m_backend && m_backend->timeEra() == "2085") ? cyan
+                        : (m_backend && m_backend->timeEra() == "1955") ? QColor("#FF9500")
+                                                                        : accent;
+    p->setPen(QPen(speedMph >= 88 ? QColor("#FF9500") : eraCol, 1.8));
+    p->drawRoundedRect(speedBox, 4.0, 4.0);
+
+    QFont spdFont("monospace");
+    spdFont.setPixelSize(13);
+    spdFont.setBold(true);
+    p->setFont(spdFont);
+    const QString eraStr = m_backend ? m_backend->timeEra() : QStringLiteral("1985");
+    p->setPen(speedMph >= 88 ? QColor("#FF9500") : eraCol);
+    p->drawText(speedBox, Qt::AlignCenter,
+                QString("%1  •  %2 MPH").arg(eraStr).arg(speedMph, 2, 10, QLatin1Char('0')));
+
+    if (m_backend && m_backend->ballSaveActive()) {
+        const double blink = 0.5 + 0.5 * std::sin(m_backend->fluxPulse() * 3.0);
+        QColor shieldCol = cyan;
+        shieldCol.setAlphaF(0.45 + 0.55 * blink);
+        QRectF shieldRect(cx - 50.0, 816.0, 100.0, 22.0);
+        p->setBrush(QColor("#e00d131d"));
+        p->setPen(QPen(shieldCol, 2.0));
+        p->drawRoundedRect(shieldRect, 4.0, 4.0);
+        QFont sf("monospace");
+        sf.setPixelSize(10);
+        sf.setBold(true);
+        p->setFont(sf);
+        p->setPen(shieldCol);
+        p->drawText(shieldRect, Qt::AlignCenter, QStringLiteral("FLUX SHIELD"));
+    }
+    p->restore();
+}
+
+void PlayfieldItem::drawRampDynamic(QPainter *p, const QColor &accent, const QColor &cyan) const {
+    if (!m_backend)
+        return;
     const double glow = m_backend->physics().rampGlow();
     const bool chapterHighlight = (m_backend->storyChapter() == 1 || m_backend->storyChapter() == 4 ||
                                    (m_backend->storyChapter() == 5 && m_backend->multiballActive()));
     const double pulse = chapterHighlight ? (0.4 + 0.4 * std::sin(m_backend->fluxPulse() * 2.0)) : 0.15;
 
-    drawHabitrail(p, pts, QColor("#b4c4db"), accent, std::max(glow, pulse * 0.45));
+    // Only re-stroke the habitrail glow when a ball actively lights it up!
+    if (glow > 0.08)
+        drawHabitrail(p, m_backend->physics().rampPath(), accent, accent, glow);
 
     p->save();
-    // Animated entry chevron at the Cybertruck Ramp mouth (pointing left-up from upper flipper).
     QColor arrowCol = chapterHighlight ? accent : cyan;
     arrowCol.setAlphaF(0.55 + 0.45 * std::max(glow, pulse));
     p->setBrush(arrowCol);
@@ -622,7 +661,6 @@ void PlayfieldItem::drawRamp(QPainter *p, const QColor &accent, const QColor &cy
     arrow << QPointF(108.0, 378.0) << QPointF(126.0, 368.0) << QPointF(122.0, 378.0) << QPointF(126.0, 388.0);
     p->drawPolygon(arrow);
 
-    // Ramp callout label.
     QFont rf("monospace");
     rf.setPixelSize(9);
     rf.setBold(true);
@@ -632,30 +670,26 @@ void PlayfieldItem::drawRamp(QPainter *p, const QColor &accent, const QColor &cy
     p->restore();
 }
 
-void PlayfieldItem::drawPortalRamp(QPainter *p, const QColor &accent, const QColor &cyan) const {
+void PlayfieldItem::drawPortalRampDynamic(QPainter *p, const QColor &accent, const QColor &cyan) const {
     if (!m_backend)
         return;
-    const auto &pts = m_backend->physics().portalRampPath();
-    if (pts.size() < 2)
-        return;
-
     const double glow = m_backend->physics().portalRampGlow();
     const double pulse = 0.35 + 0.35 * std::sin(m_backend->fluxPulse() * 2.2);
     const QColor portalCol = m_backend->timeEra() == "1955" ? QColor("#FF9500") : cyan;
 
-    drawHabitrail(p, pts, portalCol.lighter(115), portalCol, std::max(glow, pulse * 0.45));
+    if (glow > 0.08)
+        drawHabitrail(p, m_backend->physics().portalRampPath(), portalCol.lighter(120), portalCol, glow);
 
     p->save();
-    // Rotating Time-Warp Vortex Portal ring at upper-right summit (386, 102).
     const QPointF vortex(386.0, 102.0);
-    QRadialGradient vg(vortex, 34.0);
+    QRadialGradient vg(vortex, 32.0);
     QColor v0 = portalCol;
     v0.setAlphaF(0.32 + 0.42 * std::max(glow, pulse));
     vg.setColorAt(0.0, v0);
     vg.setColorAt(1.0, Qt::transparent);
     p->setBrush(vg);
     p->setPen(Qt::NoPen);
-    p->drawEllipse(vortex, 34.0, 34.0);
+    p->drawEllipse(vortex, 32.0, 32.0);
 
     p->save();
     p->translate(vortex);
@@ -675,7 +709,6 @@ void PlayfieldItem::drawPortalRamp(QPainter *p, const QColor &accent, const QCol
     p->drawText(QRectF(vortex.x() - 24, vortex.y() - 7, 48, 14), Qt::AlignCenter,
                 m_backend->timeEra() == "1955" ? QStringLiteral("2085") : QStringLiteral("1955"));
 
-    // Entry chevron & label at right-center mouth (aimed from bottom-left flipper tip!).
     QColor arrowCol = glow > 0.05 ? QColor("#FFFFFF") : portalCol;
     arrowCol.setAlphaF(0.55 + 0.45 * pulse);
     p->setBrush(arrowCol);
@@ -693,42 +726,74 @@ void PlayfieldItem::drawPortalRamp(QPainter *p, const QColor &accent, const QCol
     p->restore();
 }
 
+void PlayfieldItem::drawSpinner(QPainter *p, const QColor &accent, const QColor &cyan) const {
+    if (!m_backend)
+        return;
+    const auto &sp = m_backend->physics().spinner();
+    const QPointF mid = (sp.a + sp.b) * 0.5;
+    const double dx = sp.b.x() - sp.a.x();
+    const double dy = sp.b.y() - sp.a.y();
+    const double angleDeg = std::atan2(dy, dx) * 180.0 / M_PI;
+    const double halfW = std::hypot(dx, dy) * 0.5;
+
+    p->save();
+    p->translate(mid);
+    p->rotate(angleDeg);
+    p->setPen(QPen(QColor("#8ea2bd"), 2.0));
+    p->drawLine(QPointF(-halfW, 0.0), QPointF(halfW, 0.0));
+
+    const double projH = std::max(2.0, std::abs(std::cos(sp.angle)) * 11.0);
+    QColor bladeCol = sp.flash > 0.1 ? QColor("#FFFFFF") : (sp.angularVel > 5.0 ? cyan : QColor("#b8c7dc"));
+    p->setBrush(bladeCol);
+    p->setPen(QPen(sp.flash > 0.1 ? accent : QColor("#eef4ff"), 1.2));
+    p->drawRoundedRect(QRectF(-halfW + 3.0, -projH, (halfW - 3.0) * 2.0, projH * 2.0), 2.0, 2.0);
+    if (projH > 4.5) {
+        p->setPen(QPen(accent, 1.5));
+        p->drawLine(QPointF(-halfW + 6.0, 0.0), QPointF(halfW - 6.0, 0.0));
+    }
+    p->restore();
+
+    drawChromePost(p, sp.a, 4.5, accent);
+    drawChromePost(p, sp.b, 4.5, accent);
+
+    p->save();
+    QFont sf("monospace");
+    sf.setPixelSize(8);
+    sf.setBold(true);
+    p->setFont(sf);
+    p->setPen(sp.flash > 0.1 ? QColor("#ffffff") : cyan);
+    p->drawText(QRectF(mid.x() - 32, mid.y() + 14, 64, 12), Qt::AlignCenter, QStringLiteral("SPINNER"));
+    p->restore();
+}
+
 void PlayfieldItem::drawFlipper(QPainter *p, const Flipper &f, const QColor &accent) const {
     p->save();
     p->translate(f.pivot);
     p->rotate(f.angle * 180.0 / M_PI);
 
-    // Sleek conic pinball bat: wide circular hub tapering sharply to a pointed tip.
     const double r0 = f.baseRadius;
     const double r1 = f.tipRadius;
     const double len = f.length;
 
-    // Subtle drop shadow underneath flipper.
-    QPainterPath shadow;
-    shadow.moveTo(0.0, -r0);
-    shadow.lineTo(len, -r1);
-    shadow.arcTo(QRectF(len - r1, -r1, r1 * 2.0, r1 * 2.0), 90.0, -180.0);
-    shadow.lineTo(0.0, r0);
-    shadow.arcTo(QRectF(-r0, -r0, r0 * 2.0, r0 * 2.0), -90.0, -180.0);
-    shadow.closeSubpath();
+    QPainterPath body;
+    body.moveTo(0.0, -r0);
+    body.lineTo(len, -r1);
+    body.arcTo(QRectF(len - r1, -r1, r1 * 2.0, r1 * 2.0), 90.0, -180.0);
+    body.lineTo(0.0, r0);
+    body.arcTo(QRectF(-r0, -r0, r0 * 2.0, r0 * 2.0), -90.0, -180.0);
+    body.closeSubpath();
 
     p->save();
     p->translate(2.0, 3.0);
-    p->setBrush(QColor(0, 0, 0, 130));
+    p->setBrush(QColor(0, 0, 0, 125));
     p->setPen(Qt::NoPen);
-    p->drawPath(shadow);
+    p->drawPath(body);
     p->restore();
 
-    // Outer neon rubber band in live Omarchy accent.
-    QLinearGradient rubber(0, -r0, 0, r0);
-    rubber.setColorAt(0.0, f.pressed ? accent.lighter(130) : accent.lighter(112));
-    rubber.setColorAt(0.5, accent);
-    rubber.setColorAt(1.0, accent.darker(140));
-    p->setBrush(rubber);
+    p->setBrush(f.pressed ? accent.lighter(120) : accent);
     p->setPen(QPen(QColor("#ffffff"), 1.3));
-    p->drawPath(shadow);
+    p->drawPath(body);
 
-    // Inner conic brushed-chrome core matching the exact taper.
     const double ir0 = r0 * 0.68;
     const double ir1 = r1 * 0.55;
     QPainterPath core;
@@ -739,30 +804,18 @@ void PlayfieldItem::drawFlipper(QPainter *p, const Flipper &f, const QColor &acc
     core.arcTo(QRectF(-ir0, -ir0, ir0 * 2.0, ir0 * 2.0), -90.0, -180.0);
     core.closeSubpath();
 
-    QLinearGradient chrome(0, -ir0, 0, ir0);
-    chrome.setColorAt(0.0, QColor("#2a3242"));
-    chrome.setColorAt(0.4, QColor("#121620"));
-    chrome.setColorAt(1.0, QColor("#090b10"));
-    p->setBrush(chrome);
+    p->setBrush(QColor("#141925"));
     p->setPen(Qt::NoPen);
     p->drawPath(core);
 
-    // Machined metallic pivot bolt with specular glint.
-    QRadialGradient hub(-1.5, -1.5, 6.0);
-    hub.setColorAt(0.0, QColor("#ffffff"));
-    hub.setColorAt(0.6, QColor("#a8b6cc"));
-    hub.setColorAt(1.0, QColor("#3c4658"));
-    p->setBrush(hub);
+    p->setBrush(QColor("#dce6f5"));
     p->setPen(QPen(QColor("#0a0c12"), 1.2));
     p->drawEllipse(QPointF(0.0, 0.0), 5.5, 5.5);
-
     p->restore();
 }
 
 void PlayfieldItem::drawBall(QPainter *p, const PinballBall &b, const QColor &accent) const {
     p->save();
-
-    // Neon motion trail.
     if (b.trail.size() >= 2) {
         for (int i = 1; i < b.trail.size(); ++i) {
             const double alpha = (1.0 - static_cast<double>(i) / b.trail.size()) * (b.onRamp ? 0.55 : 0.28);
@@ -773,12 +826,10 @@ void PlayfieldItem::drawBall(QPainter *p, const PinballBall &b, const QColor &ac
         }
     }
 
-    // Soft drop shadow on the playfield.
     p->setBrush(QColor(0, 0, 0, b.onRamp ? 95 : 135));
     p->setPen(Qt::NoPen);
     p->drawEllipse(QPointF(b.x + (b.onRamp ? 6.0 : 2.5), b.y + (b.onRamp ? 8.0 : 3.5)), b.radius, b.radius);
 
-    // Chrome steel sphere with live Omarchy accent reflection.
     QRadialGradient sphere(b.x - b.radius * 0.35, b.y - b.radius * 0.35, b.radius * 1.45);
     sphere.setColorAt(0.0, QColor("#FFFFFF"));
     sphere.setColorAt(0.35, QColor("#CFD9E8"));
@@ -787,7 +838,6 @@ void PlayfieldItem::drawBall(QPainter *p, const PinballBall &b, const QColor &ac
     p->setBrush(sphere);
     p->setPen(QPen(QColor("#FFFFFF"), 0.8));
     p->drawEllipse(QPointF(b.x, b.y), b.radius, b.radius);
-
     p->restore();
 }
 
@@ -812,7 +862,6 @@ void PlayfieldItem::drawLightningOverlay(QPainter *p, const QColor &accent, cons
         bg.setAlphaF(0.24 * flash);
         p->fillRect(QRectF(0, 0, TableMetrics::Width, TableMetrics::Height), bg);
 
-        // Jagged 1.21 GW lightning bolt from top of Clock Tower down to the Flux Core!
         QVector<QPointF> bolt = {
             {114.0, 22.0}, {132.0, 88.0}, {104.0, 146.0}, {140.0, 204.0},
             {114.0, 246.0}, {182.0, 355.0}, {158.0, 398.0}, {252.0, 488.0},
@@ -833,80 +882,79 @@ void PlayfieldItem::drawLightningOverlay(QPainter *p, const QColor &accent, cons
 }
 
 void PlayfieldItem::paint(QPainter *p) {
-    p->setRenderHint(QPainter::Antialiasing, true);
-    p->setRenderHint(QPainter::SmoothPixmapTransform, true);
-
-    const double w = width();
-    const double h = height();
-    if (w <= 2.0 || h <= 2.0)
+    const int w = static_cast<int>(std::round(width()));
+    const int h = static_cast<int>(std::round(height()));
+    if (w <= 2 || h <= 2)
         return;
 
     const QColor accent = m_accent.isValid() ? m_accent : QColor("#FFD60A");
     const QColor cyan("#38E8FF");
+    const QString era = m_backend ? m_backend->timeEra() : QStringLiteral("1985");
 
-    // Uniform aspect-ratio transform so the vertical table fills rotated monitors cleanly.
-    const double scale = std::min(w / TableMetrics::Width, h / TableMetrics::Height);
+    const double scale = std::min(static_cast<double>(w) / TableMetrics::Width,
+                                  static_cast<double>(h) / TableMetrics::Height);
     const double tableW = TableMetrics::Width * scale;
     const double tableH = TableMetrics::Height * scale;
     const double offsetX = (w - tableW) * 0.5;
     const double offsetY = (h - tableH) * 0.5;
 
+    // 1. Blit pre-rendered static playfield cache at exact 1:1 pixel ratio (<0.5ms!).
+    ensureStaticCache(w, h, scale, offsetX, offsetY, accent, cyan, era);
+
+    const double shakePxX = m_backend ? m_backend->physics().shakeX() * scale : 0.0;
+    const double shakePxY = m_backend ? m_backend->physics().shakeY() * scale : 0.0;
+    if (std::abs(shakePxX) > 0.2 || std::abs(shakePxY) > 0.2)
+        p->fillRect(QRect(0, 0, w, h), QColor("#0b0c10"));
+    p->drawImage(QPointF(shakePxX, shakePxY), m_staticCache);
+
+    if (!m_backend)
+        return;
+
+    // 2. Render ONLY dynamic moving/glowing game elements on top!
+    p->setRenderHint(QPainter::Antialiasing, true);
     p->save();
-    p->translate(offsetX, offsetY);
+    p->translate(offsetX + shakePxX, offsetY + shakePxY);
     p->scale(scale, scale);
 
-    // Clip cabinet to Hyprland-matched corner rounding.
-    QPainterPath clipPath;
-    clipPath.addRoundedRect(QRectF(0, 0, TableMetrics::Width, TableMetrics::Height), m_cornerRadius, m_cornerRadius);
-    p->setClipPath(clipPath);
+    const auto &phys = m_backend->physics();
+    drawFluxCore(p, accent, cyan);
+    drawCybertruckOverlay(p, accent, cyan, m_backend->speedMph());
 
-    if (m_backend)
-        p->translate(m_backend->physics().shakeX(), m_backend->physics().shakeY());
+    // Left Outlane Flux Kickback indicator.
+    {
+        const bool lit = phys.kickbackLit();
+        const double flash = phys.kickbackFlash();
+        QColor kc = lit || flash > 0.05 ? accent : QColor("#2a3242");
+        kc.setAlphaF(lit ? 0.88 : (flash > 0.05 ? flash : 0.35));
+        p->setBrush(kc);
+        p->setPen(QPen(lit ? QColor("#ffffff") : QColor("#455066"), 1.2));
+        QPolygonF chev;
+        chev << QPointF(36.0, 774.0) << QPointF(26.0, 796.0) << QPointF(46.0, 796.0);
+        p->drawPolygon(chev);
+    }
 
-    drawBackgroundArt(p, accent, cyan);
-    drawBallChannels(p, accent, cyan);
+    // Top F-L-X Rollover lane lamps.
+    QFont laneFont("monospace");
+    laneFont.setPixelSize(13);
+    laneFont.setBold(true);
+    p->setFont(laneFont);
+    for (const auto &lane : phys.rollovers()) {
+        const bool lit = lane.lit;
+        p->setBrush(lit ? accent : QColor("#181e2b"));
+        p->setPen(QPen(lit ? QColor("#ffffff") : accent.darker(150), 1.6));
+        p->drawEllipse(lane.center, 15.0, 15.0);
+        p->setPen(lit ? QColor("#090b10") : accent);
+        p->drawText(QRectF(lane.center.x() - 15, lane.center.y() - 15, 30, 30), Qt::AlignCenter, lane.label);
+    }
 
-    if (m_backend) {
-        const auto &phys = m_backend->physics();
-        drawTimeSector(p, accent, cyan);
-        drawFluxCore(p, accent, cyan);
-        drawCybertruckArt(p, accent, cyan, m_backend->speedMph());
+    // Clock Tower Lock Saucer (10:04 clock dial).
+    {
+        const QPointF sc = phys.saucerCenter();
+        const double sr = phys.saucerRadius();
+        const bool urgent = m_backend->storyChapter() == 5 && !m_backend->multiballActive();
+        const double pulse = urgent ? (0.5 + 0.5 * std::sin(m_backend->fluxPulse() * 3.0)) : phys.saucerGlow();
 
-        // Left Outlane Flux Kickback indicator.
-        {
-            const bool lit = phys.kickbackLit();
-            const double flash = phys.kickbackFlash();
-            QColor kc = lit || flash > 0.05 ? accent : QColor("#2a3242");
-            kc.setAlphaF(lit ? 0.85 : (flash > 0.05 ? flash : 0.35));
-            p->setBrush(kc);
-            p->setPen(QPen(lit ? QColor("#ffffff") : QColor("#455066"), 1.2));
-            QPolygonF chev;
-            chev << QPointF(36.0, 774.0) << QPointF(26.0, 796.0) << QPointF(46.0, 796.0);
-            p->drawPolygon(chev);
-        }
-
-        // Top F-L-X Rollover lane lamps.
-        QFont laneFont("monospace");
-        laneFont.setPixelSize(13);
-        laneFont.setBold(true);
-        p->setFont(laneFont);
-        for (const auto &lane : phys.rollovers()) {
-            const bool lit = lane.lit;
-            QColor fill = lit ? accent : QColor("#181e2b");
-            p->setBrush(fill);
-            p->setPen(QPen(lit ? QColor("#ffffff") : accent.darker(150), 1.6));
-            p->drawEllipse(lane.center, 15.0, 15.0);
-            p->setPen(lit ? QColor("#090b10") : accent);
-            p->drawText(QRectF(lane.center.x() - 15, lane.center.y() - 15, 30, 30), Qt::AlignCenter, lane.label);
-        }
-
-        // Clock Tower Lock Saucer (10:04 clock dial).
-        {
-            const QPointF sc = phys.saucerCenter();
-            const double sr = phys.saucerRadius();
-            const bool urgent = m_backend->storyChapter() == 5 && !m_backend->multiballActive();
-            const double pulse = urgent ? (0.5 + 0.5 * std::sin(m_backend->fluxPulse() * 3.0)) : phys.saucerGlow();
-
+        if (pulse > 0.02 || urgent) {
             QRadialGradient sg(sc, sr * 1.9);
             QColor scCol = urgent ? cyan : accent;
             scCol.setAlphaF(0.25 + 0.55 * pulse);
@@ -915,204 +963,145 @@ void PlayfieldItem::paint(QPainter *p) {
             p->setBrush(sg);
             p->setPen(Qt::NoPen);
             p->drawEllipse(sc, sr * 1.9, sr * 1.9);
-
-            p->setBrush(QColor("#0a0c12"));
-            p->setPen(QPen(urgent ? cyan : accent, 2.5));
-            p->drawEllipse(sc, sr, sr);
-
-            // 10:04 clock hands inside the saucer!
-            p->setPen(QPen(QColor("#ffffff"), 2.0, Qt::SolidLine, Qt::RoundCap));
-            p->drawLine(sc, QPointF(sc.x() - 7.0, sc.y() - 5.0)); // hour hand ~10
-            p->drawLine(sc, QPointF(sc.x() + 4.0, sc.y() - 10.0)); // minute hand ~04
-
-            QFont cf("monospace");
-            cf.setPixelSize(8);
-            cf.setBold(true);
-            p->setFont(cf);
-            p->setPen(urgent ? cyan : accent);
-            p->drawText(QRectF(sc.x() - 36, sc.y() + sr + 3, 72, 13), Qt::AlignCenter, QStringLiteral("CLOCK LOCK"));
         }
 
-        // Static walls, 3D raised metallic guide rails, and slingshot faces.
-        for (const auto &wall : phys.walls()) {
-            if (wall.oneWay) {
-                // Physical wire one-way gate with hinge pin.
-                p->setPen(QPen(QColor("#8ea2bd"), 2.2, Qt::DashLine));
-                p->drawLine(wall.a, wall.b);
-                drawChromePost(p, wall.a, 4.5, accent);
-                continue;
-            }
-            if (wall.isSlingshot) {
-                const double sf = wall.slingshotId == 0 ? phys.leftSlingshotFlash() : phys.rightSlingshotFlash();
-                QColor sc = sf > 0.05 ? QColor("#ffffff") : accent;
-                p->setPen(QPen(QColor(0, 0, 0, 140), 7.5, Qt::SolidLine, Qt::RoundCap));
-                p->drawLine(QPointF(wall.a.x() + 1.5, wall.a.y() + 2.0), QPointF(wall.b.x() + 1.5, wall.b.y() + 2.0));
-                p->setPen(QPen(sc, 5.2 + sf * 2.5, Qt::SolidLine, Qt::RoundCap));
-                p->drawLine(wall.a, wall.b);
-                p->setPen(QPen(QColor("#ffffff"), 1.2, Qt::SolidLine, Qt::RoundCap));
-                p->drawLine(wall.a, wall.b);
-            } else {
-                // Raised 3D brushed-steel rail (shadow + steel body + bright specular top).
-                p->setPen(QPen(QColor(0, 0, 0, 130), 6.4, Qt::SolidLine, Qt::RoundCap));
-                p->drawLine(QPointF(wall.a.x() + 1.5, wall.a.y() + 2.0), QPointF(wall.b.x() + 1.5, wall.b.y() + 2.0));
-                p->setPen(QPen(QColor("#3c485e"), 4.8, Qt::SolidLine, Qt::RoundCap));
-                p->drawLine(wall.a, wall.b);
-                p->setPen(QPen(QColor("#b8c8df"), 1.6, Qt::SolidLine, Qt::RoundCap));
-                p->drawLine(wall.a, wall.b);
-            }
-        }
+        p->setBrush(QColor("#0a0c12"));
+        p->setPen(QPen(urgent ? cyan : accent, 2.5));
+        p->drawEllipse(sc, sr, sr);
 
-        // Bolted chrome posts with rubber sleeves on key lane divider tips & slingshot corners.
-        for (const QPointF &post : QVector<QPointF>{
-                 {174, 102}, {228, 92}, {282, 92}, {336, 102},
-                 {174, 160}, {228, 160}, {282, 160}, {336, 160},
-                 {54, 736}, {450, 694},
-                 {92, 694}, {92, 786}, {148, 822},
-                 {412, 694}, {412, 786}, {356, 822},
-                 {188, 458}, {108, 344}}) {
-            drawChromePost(p, post, 5.0, accent);
-        }
+        p->setPen(QPen(QColor("#ffffff"), 2.0, Qt::SolidLine, Qt::RoundCap));
+        p->drawLine(sc, QPointF(sc.x() - 7.0, sc.y() - 5.0));
+        p->drawLine(sc, QPointF(sc.x() + 4.0, sc.y() - 10.0));
 
-        // Slingshot inner glossy plastic decks.
-        auto drawSlingBody = [&](QPolygonF tri, double flash) {
-            QLinearGradient sg(tri[0], tri[2]);
-            QColor c0 = accent;
-            c0.setAlphaF(0.22 + 0.50 * flash);
-            QColor c1("#141a26");
-            c1.setAlphaF(0.82);
-            sg.setColorAt(0.0, c0);
-            sg.setColorAt(1.0, c1);
-            p->setBrush(sg);
-            p->setPen(QPen(accent.darker(130), 1.2));
-            p->drawPolygon(tri);
-        };
-        drawSlingBody(QPolygonF({{92, 694}, {92, 786}, {148, 822}}), phys.leftSlingshotFlash());
-        drawSlingBody(QPolygonF({{412, 694}, {412, 786}, {356, 822}}), phys.rightSlingshotFlash());
+        QFont cf("monospace");
+        cf.setPixelSize(8);
+        cf.setBold(true);
+        p->setFont(cf);
+        p->setPen(urgent ? cyan : accent);
+        p->drawText(QRectF(sc.x() - 36, sc.y() + sr + 3, 72, 13), Qt::AlignCenter, QStringLiteral("CLOCK LOCK"));
+    }
 
-        // 3 Tesla Coil Pop Bumpers.
-        for (const auto &b : phys.bumpers()) {
-            const double r = b.radius + b.flash * 4.0;
+    // Slingshot active elastic bands & glossy decks.
+    auto drawSling = [&](QPolygonF tri, QPointF a, QPointF b, double flash) {
+        QColor fill = accent;
+        fill.setAlphaF(0.18 + 0.48 * flash);
+        p->setBrush(fill);
+        p->setPen(QPen(accent.darker(130), 1.0));
+        p->drawPolygon(tri);
+
+        QColor sc = flash > 0.05 ? QColor("#ffffff") : accent;
+        p->setPen(QPen(sc, 5.0 + flash * 2.5, Qt::SolidLine, Qt::RoundCap));
+        p->drawLine(a, b);
+    };
+    drawSling(QPolygonF({{92, 694}, {92, 786}, {148, 822}}), {92, 694}, {148, 822}, phys.leftSlingshotFlash());
+    drawSling(QPolygonF({{412, 694}, {412, 786}, {356, 822}}), {412, 694}, {356, 822}, phys.rightSlingshotFlash());
+
+    // 3 Tesla Coil Pop Bumpers.
+    for (const auto &b : phys.bumpers()) {
+        const double r = b.radius + b.flash * 4.0;
+        if (b.flash > 0.02) {
             QRadialGradient bg(b.center, r * 1.55);
-            QColor glow = b.flash > 0.05 ? QColor("#ffffff") : accent;
-            glow.setAlphaF(0.22 + 0.55 * b.flash);
+            QColor glow = b.flash > 0.15 ? QColor("#ffffff") : accent;
+            glow.setAlphaF(0.25 + 0.55 * b.flash);
             bg.setColorAt(0.0, glow);
             bg.setColorAt(1.0, Qt::transparent);
             p->setBrush(bg);
             p->setPen(Qt::NoPen);
             p->drawEllipse(b.center, r * 1.55, r * 1.55);
-
-            p->setBrush(b.flash > 0.2 ? accent : QColor("#181e2c"));
-            p->setPen(QPen(b.flash > 0.2 ? QColor("#ffffff") : accent, 3.0));
-            p->drawEllipse(b.center, r, r);
-
-            p->setBrush(QColor("#0d111a"));
-            p->setPen(QPen(cyan, 1.5));
-            p->drawEllipse(b.center, r * 0.52, r * 0.52);
-
-            // Mini lightning bolt symbol inside each Tesla bumper.
-            p->setPen(QPen(b.flash > 0.15 ? QColor("#ffffff") : accent, 2.0, Qt::SolidLine, Qt::RoundCap));
-            p->drawLine(QPointF(b.center.x() + 2, b.center.y() - 7), QPointF(b.center.x() - 3, b.center.y() + 1));
-            p->drawLine(QPointF(b.center.x() - 3, b.center.y() + 1), QPointF(b.center.x() + 3, b.center.y() + 1));
-            p->drawLine(QPointF(b.center.x() + 3, b.center.y() + 1), QPointF(b.center.x() - 2, b.center.y() + 7));
         }
 
-        // Left 1-9-5 Flux Drop Targets.
-        QFont tgtFont("monospace");
-        tgtFont.setPixelSize(10);
-        tgtFont.setBold(true);
-        p->setFont(tgtFont);
-        for (const auto &d : phys.dropTargets()) {
-            QColor col = d.dropped ? QColor("#2a3242") : (d.flash > 0.1 ? QColor("#ffffff") : accent);
-            p->setPen(QPen(col, d.dropped ? 3.0 : 7.0, Qt::SolidLine, Qt::RoundCap));
-            p->drawLine(d.a, d.b);
-            const QPointF mid = (d.a + d.b) * 0.5;
-            p->setPen(d.dropped ? QColor("#4d5970") : accent);
-            p->drawText(QRectF(mid.x() + 10, mid.y() - 8, 16, 16), Qt::AlignCenter, d.label);
-        }
+        p->setBrush(b.flash > 0.2 ? accent : QColor("#181e2c"));
+        p->setPen(QPen(b.flash > 0.2 ? QColor("#ffffff") : accent, 3.0));
+        p->drawEllipse(b.center, r, r);
 
-        // Standup targets: Right Bully targets + Upper Time Sector G-P-U targets!
-        for (const auto &s : phys.standupTargets()) {
-            if (s.isUpperSector) {
-                const QColor col = s.flash > 0.1 ? QColor("#ffffff") : (s.lit ? accent : cyan);
-                p->setPen(QPen(QColor("#0a0c12"), 10.0, Qt::SolidLine, Qt::RoundCap));
-                p->drawLine(s.a, s.b);
-                p->setPen(QPen(col, 6.5, Qt::SolidLine, Qt::RoundCap));
-                p->drawLine(s.a, s.b);
-                const QPointF mid = (s.a + s.b) * 0.5;
-                QFont uf("monospace");
-                uf.setPixelSize(9);
-                uf.setBold(true);
-                p->setFont(uf);
-                p->setPen(s.lit ? accent : QColor("#dbe8ff"));
-                p->drawText(QRectF(mid.x() - 8, mid.y() - 18, 16, 13), Qt::AlignCenter, s.label);
-            } else {
-                QColor col = s.flash > 0.1 ? QColor("#ffffff") : (m_backend->storyChapter() == 3 ? cyan : accent);
-                p->setPen(QPen(col, 6.5, Qt::SolidLine, Qt::RoundCap));
-                p->drawLine(s.a, s.b);
-            }
-        }
+        p->setBrush(QColor("#0d111a"));
+        p->setPen(QPen(cyan, 1.5));
+        p->drawEllipse(b.center, r * 0.52, r * 0.52);
 
-        // Kinetic 1.21 GW Flux Spinner in the Upper Time Sector.
-        drawSpinner(p, accent, cyan);
-
-        // Spring Plunger assembly in right shooter lane.
-        {
-            const double pull = phys.plungerPull();
-            const double headY = TableMetrics::PlungerRestY + pull * TableMetrics::PlungerMaxPull;
-            const double bottomY = 994.0;
-
-            // Spring coils.
-            p->setPen(QPen(QColor("#8e9bb4"), 2.2));
-            const int coils = 8;
-            for (int i = 0; i < coils; ++i) {
-                const double y0 = headY + 6.0 + (bottomY - headY - 6.0) * (static_cast<double>(i) / coils);
-                const double y1 = headY + 6.0 + (bottomY - headY - 6.0) * (static_cast<double>(i + 1) / coils);
-                const double x0 = (i % 2 == 0) ? 495.0 : 515.0;
-                const double x1 = (i % 2 == 0) ? 515.0 : 495.0;
-                p->drawLine(QPointF(x0, y0), QPointF(x1, y1));
-            }
-            // Plunger striker tip.
-            p->setBrush(pull > 0.05 ? accent : QColor("#cfd9e8"));
-            p->setPen(QPen(QColor("#ffffff"), 1.0));
-            p->drawRoundedRect(QRectF(492.0, headY, 26.0, 9.0), 2.0, 2.0);
-        }
-
-        // Elevated Cybertruck Steel Ramp (left) & Time Portal Ramp (right -> Era Warp!).
-        drawRamp(p, accent, cyan);
-        drawPortalRamp(p, accent, cyan);
-
-        // Balls on playfield (below ramp) first, then flippers, then elevated ramp balls.
-        for (const auto &ball : phys.balls())
-            if (!ball.onRamp)
-                drawBall(p, ball, accent);
-
-        for (const auto &f : phys.flippers())
-            drawFlipper(p, f, accent);
-
-        for (const auto &ball : phys.balls())
-            if (ball.onRamp)
-                drawBall(p, ball, accent);
-
-        // Impact spark particles.
-        for (const auto &sp : phys.sparks()) {
-            const double alpha = qBound(0.0, sp.life / sp.maxLife, 1.0);
-            QColor sc = sp.accentColor ? accent : cyan;
-            sc.setAlphaF(alpha);
-            p->setBrush(sc);
-            p->setPen(Qt::NoPen);
-            p->drawEllipse(QPointF(sp.x, sp.y), 2.5 * alpha + 0.8, 2.5 * alpha + 0.8);
-        }
-
-        drawLightningOverlay(p, accent, cyan);
+        p->setPen(QPen(b.flash > 0.15 ? QColor("#ffffff") : accent, 2.0, Qt::SolidLine, Qt::RoundCap));
+        p->drawLine(QPointF(b.center.x() + 2, b.center.y() - 7), QPointF(b.center.x() - 3, b.center.y() + 1));
+        p->drawLine(QPointF(b.center.x() - 3, b.center.y() + 1), QPointF(b.center.x() + 3, b.center.y() + 1));
+        p->drawLine(QPointF(b.center.x() + 3, b.center.y() + 1), QPointF(b.center.x() - 2, b.center.y() + 7));
     }
 
-    // Crisp outer cabinet border in Omarchy accent.
-    QColor frameCol = accent;
-    frameCol.setAlpha(110);
-    p->setBrush(Qt::NoBrush);
-    p->setPen(QPen(frameCol, 2.0));
-    p->drawRoundedRect(QRectF(1.0, 1.0, TableMetrics::Width - 2.0, TableMetrics::Height - 2.0),
-                       m_cornerRadius, m_cornerRadius);
+    // Left 1-9-5 Flux Drop Targets.
+    QFont tgtFont("monospace");
+    tgtFont.setPixelSize(10);
+    tgtFont.setBold(true);
+    p->setFont(tgtFont);
+    for (const auto &d : phys.dropTargets()) {
+        QColor col = d.dropped ? QColor("#2a3242") : (d.flash > 0.1 ? QColor("#ffffff") : accent);
+        p->setPen(QPen(col, d.dropped ? 3.0 : 7.0, Qt::SolidLine, Qt::RoundCap));
+        p->drawLine(d.a, d.b);
+        const QPointF mid = (d.a + d.b) * 0.5;
+        p->setPen(d.dropped ? QColor("#4d5970") : accent);
+        p->drawText(QRectF(mid.x() + 10, mid.y() - 8, 16, 16), Qt::AlignCenter, d.label);
+    }
 
+    // Right Bully targets + Upper Time Sector G-P-U targets.
+    for (const auto &s : phys.standupTargets()) {
+        if (s.isUpperSector) {
+            const QColor col = s.flash > 0.1 ? QColor("#ffffff") : (s.lit ? accent : cyan);
+            p->setPen(QPen(col, 6.5, Qt::SolidLine, Qt::RoundCap));
+            p->drawLine(s.a, s.b);
+            const QPointF mid = (s.a + s.b) * 0.5;
+            QFont uf("monospace");
+            uf.setPixelSize(9);
+            uf.setBold(true);
+            p->setFont(uf);
+            p->setPen(s.lit ? accent : QColor("#dbe8ff"));
+            p->drawText(QRectF(mid.x() - 8, mid.y() - 18, 16, 13), Qt::AlignCenter, s.label);
+        } else {
+            QColor col = s.flash > 0.1 ? QColor("#ffffff") : (m_backend->storyChapter() == 3 ? cyan : accent);
+            p->setPen(QPen(col, 6.5, Qt::SolidLine, Qt::RoundCap));
+            p->drawLine(s.a, s.b);
+        }
+    }
+
+    drawSpinner(p, accent, cyan);
+
+    // Spring Plunger assembly in right shooter lane.
+    {
+        const double pull = phys.plungerPull();
+        const double headY = TableMetrics::PlungerRestY + pull * TableMetrics::PlungerMaxPull;
+        const double bottomY = 994.0;
+        p->setPen(QPen(QColor("#8e9bb4"), 2.2));
+        const int coils = 8;
+        for (int i = 0; i < coils; ++i) {
+            const double y0 = headY + 6.0 + (bottomY - headY - 6.0) * (static_cast<double>(i) / coils);
+            const double y1 = headY + 6.0 + (bottomY - headY - 6.0) * (static_cast<double>(i + 1) / coils);
+            const double x0 = (i % 2 == 0) ? 495.0 : 515.0;
+            const double x1 = (i % 2 == 0) ? 515.0 : 495.0;
+            p->drawLine(QPointF(x0, y0), QPointF(x1, y1));
+        }
+        p->setBrush(pull > 0.05 ? accent : QColor("#cfd9e8"));
+        p->setPen(QPen(QColor("#ffffff"), 1.0));
+        p->drawRoundedRect(QRectF(492.0, headY, 26.0, 9.0), 2.0, 2.0);
+    }
+
+    drawRampDynamic(p, accent, cyan);
+    drawPortalRampDynamic(p, accent, cyan);
+
+    for (const auto &ball : phys.balls())
+        if (!ball.onRamp)
+            drawBall(p, ball, accent);
+
+    for (const auto &f : phys.flippers())
+        drawFlipper(p, f, accent);
+
+    for (const auto &ball : phys.balls())
+        if (ball.onRamp)
+            drawBall(p, ball, accent);
+
+    for (const auto &sp : phys.sparks()) {
+        const double alpha = qBound(0.0, sp.life / sp.maxLife, 1.0);
+        QColor sc = sp.accentColor ? accent : cyan;
+        sc.setAlphaF(alpha);
+        p->setBrush(sc);
+        p->setPen(Qt::NoPen);
+        p->drawEllipse(QPointF(sp.x, sp.y), 2.5 * alpha + 0.8, 2.5 * alpha + 0.8);
+    }
+
+    drawLightningOverlay(p, accent, cyan);
     p->restore();
 }

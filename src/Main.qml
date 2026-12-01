@@ -18,6 +18,12 @@ ApplicationWindow {
     Material.accent: theme.accent
     Material.roundedScale: theme.radius
 
+    onActiveChanged: backend.setWindowActive(win.active)
+    onVisibilityChanged: function(vis) {
+        if (vis === Window.Hidden || vis === Window.Minimized)
+            backend.setWindowActive(false)
+    }
+
     property bool helpVisible: false
     property bool audioVisible: false
     property bool quitConfirmVisible: false

@@ -34,6 +34,12 @@ int main(int argc, char *argv[]) {
     Theme theme;
     Backend backend;
 
+    // Suspend audio & render loop immediately when the app loses focus or moves to another workspace.
+    QObject::connect(&app, &QGuiApplication::applicationStateChanged, &backend,
+                     [&backend](Qt::ApplicationState state) {
+                         backend.setWindowActive(state == Qt::ApplicationActive);
+                     });
+
     QQmlApplicationEngine engine;
     QObject::connect(&translator, &Translator::changed, &engine, &QQmlEngine::retranslate);
     QObject::connect(&translator, &Translator::changed, &backend, &Backend::refreshTranslations);

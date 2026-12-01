@@ -35,15 +35,18 @@ signals:
     void cornerRadiusChanged();
 
 private:
-    void drawBackgroundArt(QPainter *p, const QColor &accent, const QColor &cyan) const;
+    void ensureStaticCache(int pixelW, int pixelH, double scale, double offsetX, double offsetY,
+                           const QColor &accent, const QColor &cyan, const QString &era);
+    void drawBackgroundArt(QPainter *p, const QColor &accent, const QColor &cyan, const QString &era) const;
     void drawBallChannels(QPainter *p, const QColor &accent, const QColor &cyan) const;
-    void drawTimeSector(QPainter *p, const QColor &accent, const QColor &cyan) const;
-    void drawCybertruckArt(QPainter *p, const QColor &accent, const QColor &cyan, int speedMph) const;
+    void drawTimeSectorStatic(QPainter *p, const QColor &accent, const QColor &cyan, const QString &era) const;
+    void drawStaticRailsAndPosts(QPainter *p, const QColor &accent) const;
+    void drawCybertruckOverlay(QPainter *p, const QColor &accent, const QColor &cyan, int speedMph) const;
     void drawFluxCore(QPainter *p, const QColor &accent, const QColor &cyan) const;
     void drawHabitrail(QPainter *p, const QVector<QPointF> &pts, const QColor &railTint,
                        const QColor &glowColor, double glow) const;
-    void drawRamp(QPainter *p, const QColor &accent, const QColor &cyan) const;
-    void drawPortalRamp(QPainter *p, const QColor &accent, const QColor &cyan) const;
+    void drawRampDynamic(QPainter *p, const QColor &accent, const QColor &cyan) const;
+    void drawPortalRampDynamic(QPainter *p, const QColor &accent, const QColor &cyan) const;
     void drawSpinner(QPainter *p, const QColor &accent, const QColor &cyan) const;
     void drawChromePost(QPainter *p, QPointF pos, double radius, const QColor &accent) const;
     void drawFlipper(QPainter *p, const struct Flipper &f, const QColor &accent) const;
@@ -54,4 +57,12 @@ private:
     QColor m_accent{"#FFD60A"};
     int m_cornerRadius = 0;
     QImage m_bgArt;
+
+    // Pre-rendered static playfield layer (rebuilt only on resize/theme/era change)
+    // so 60 FPS gameplay blits at <1ms instead of re-rasterizing the full table!
+    QImage m_staticCache;
+    QSize m_cacheSize;
+    QColor m_cacheAccent;
+    int m_cacheRadius = -1;
+    QString m_cacheEra;
 };

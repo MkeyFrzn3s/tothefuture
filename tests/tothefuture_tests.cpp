@@ -463,6 +463,15 @@ private slots:
         for (int16_t s : buf)
             mbEnergy += std::abs(static_cast<double>(s));
         QVERIFY(mbEnergy > 100000.0);
+
+        // Moving to another workspace suspends audio completely (zero output).
+        audio.setSuspended(true);
+        audio.playSfx(SoundEffect::Lightning, 1.0f);
+        audio.renderFrames(buf.data(), 4096);
+        double suspendedEnergy = 0.0;
+        for (int16_t s : buf)
+            suspendedEnergy += std::abs(static_cast<double>(s));
+        QCOMPARE(suspendedEnergy, 0.0);
     }
 
     void themeFallsBack() {

@@ -225,6 +225,27 @@ void Backend::toggleRumble() {
     emit gamepadChanged();
 }
 
+void Backend::setWindowActive(bool active) {
+    if (m_windowActive == active)
+        return;
+    m_windowActive = active;
+    // Silence and suspend audio immediately when switching to another workspace,
+    // and pause rendering ticks so the app consumes zero CPU in the background.
+    m_audio.setSuspended(!active);
+    if (!active) {
+        m_physics.setLeftFlipper(false);
+        m_physics.setRightFlipper(false);
+        m_physics.setPlungerHeld(false);
+        m_leftHeld = false;
+        m_rightHeld = false;
+        m_loopTimer.stop();
+    } else {
+        m_frameClock.restart();
+        m_loopTimer.start();
+        emit frameUpdated();
+    }
+}
+
 void Backend::reloadCustomAudio() {
     m_audio.reloadCustomAudio();
     emit audioChanged();
@@ -750,10 +771,26 @@ void Backend::stepSimulation(double dt) {
     }
 
     const auto events = m_physics.step(clampedDt);
+    bool hudDirty = !events.isEmpty();
     for (const auto &ev : events)
         handlePhysicsEvent(ev);
 
-    emit hudChanged();
+    const int curSpeed = speedMph();
+    const bool curBallSave = ballSaveActive();
+    const bool curInPlunger = ballInPlunger();
+    if (hudDirty || m_score != m_lastHudScore || curSpeed != m_lastHudSpeed || m_ball != m_lastHudBall ||
+        m_storyChapter != m_lastHudChapter || m_storyProgress != m_lastHudProgress ||
+        curBallSave != m_lastHudBallSave || curInPlunger != m_lastHudInPlunger || m_timeEra != m_lastHudEra) {
+        m_lastHudScore = m_score;
+        m_lastHudSpeed = curSpeed;
+        m_lastHudBall = m_ball;
+        m_lastHudChapter = m_storyChapter;
+        m_lastHudProgress = m_storyProgress;
+        m_lastHudBallSave = curBallSave;
+        m_lastHudInPlunger = curInPlunger;
+        m_lastHudEra = m_timeEra;
+        emit hudChanged();
+    }
     emit frameUpdated();
 }
 
