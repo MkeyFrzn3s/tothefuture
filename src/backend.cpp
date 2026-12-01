@@ -1,0 +1,736 @@
+#include "backend.h"
+
+#include <QDir>
+#include <algorithm>
+#include <cmath>
+
+Backend::Backend(const QString &highScorePath, const QString &customAudioDir, bool enableAudio, QObject *parent)
+    : QObject(parent),
+      m_audio(customAudioDir, enableAudio, this),
+      m_gamepad(enableAudio, this),
+      m_highScores(highScorePath) {
+    connect(&m_gamepad, &GamepadManager::connectionChanged, this, &Backend::gamepadChanged);
+    m_loopTimer.setInterval(16);
+    m_loopTimer.setTimerType(Qt::PreciseTimer);
+    connect(&m_loopTimer, &QTimer::timeout, this, &Backend::onTick);
+    m_frameClock.start();
+    m_loopTimer.start();
+}
+
+int Backend::storyTarget() const {
+    switch (m_storyChapter) {
+    case 1: return 3;  // 3 orbits/ramps -> 88 MPH
+    case 2: return 11; // 3 drop targets + 8 bumpers
+    case 3: return 4;  // 4 Bully targets or orbits
+    case 4: return 3;  // 3 Upper-Flipper Cybertruck ramp shots
+    case 5: return 3;  // 3 Clock Tower Multiball Jackpots
+    default: return 3;
+    }
+}
+
+QString Backend::storyTitle() const {
+    switch (m_storyChapter) {
+    case 1: return tr("1. Mall Parking Lot");
+    case 2: return tr("2. 1955 Town Square");
+    case 3: return tr("3. Hover Chase");
+    case 4: return tr("4. High School Dance");
+    case 5: return tr("5. Clock Tower 1.21 GW");
+    default: return tr("To the Future");
+    }
+}
+
+QString Backend::storyObjective() const {
+    switch (m_storyChapter) {
+    case 1: return tr("Hit Cybertruck Ramp or Left Orbit (%1/%2)").arg(m_storyProgress).arg(storyTarget());
+    case 2: return tr("Clear Flux Targets & Tesla Bumpers (%1/%2)").arg(m_storyProgress).arg(storyTarget());
+    case 3: return tr("Hit Bully Targets or Orbits (%1/%2)").arg(m_storyProgress).arg(storyTarget());
+    case 4: return tr("Shoot Cybertruck Ramp with Upper Flipper (%1/%2)").arg(m_storyProgress).arg(storyTarget());
+    case 5:
+        if (!m_multiballActive)
+            return tr("Hit Clock Tower Lock to start 3-Ball Multiball");
+        return tr("Score 1.21 GW Jackpots on Ramp or Orbit (%1/%2)").arg(m_storyProgress).arg(storyTarget());
+    default:
+        return {};
+    }
+}
+
+void Backend::startGame() {
+    m_physics.resetTable();
+    m_score = 0;
+    m_ballBonus = 0;
+    m_nextExtraBallScore = 500000;
+    m_ball = 1;
+    m_extraBalls = 0;
+    m_bonusMultiplier = 1;
+    m_playfieldMultiplier = 1;
+    m_comboCount = 0;
+    m_comboTimer = 0.0;
+    m_speedMph = 0.0;
+    m_hit88Announced = false;
+
+    m_storyChapter = 1;
+    m_storyLoop = 1;
+    m_storyProgress = 0;
+    m_chapter2DropCount = 0;
+    m_chapter2BumperCount = 0;
+    m_multiballActive = false;
+    m_clockTowerLocked = false;
+    m_multiballPendingSpawns = 0;
+    m_multiballReleaseTimer = 0.0;
+
+    m_tilted = false;
+    m_tiltWarnings = 0;
+    m_tiltCooldown = 0.0;
+    m_nudgeCooldown = 0.0;
+    m_ballSaveTimer = 0.0;
+    m_skillShotTimer = 0.0;
+    m_nextBallDelay = 0.0;
+    m_lightningFlash = 0.0;
+    m_timeJumpFlash = 0.0;
+
+    m_gameState = "playing";
+    m_physics.spawnBallInPlunger();
+    m_audio.setMusicMode(MusicMode::Playing);
+    showBanner(tr("TO THE FUTURE"), tr("Hold Space to launch — aim for F-L-X Skill Shot"), 2.8);
+
+    emit stateChanged();
+    emit hudChanged();
+    emit frameUpdated();
+}
+
+void Backend::togglePause() {
+    if (m_gameState == "playing") {
+        m_gameState = "paused";
+        m_physics.setLeftFlipper(false);
+        m_physics.setRightFlipper(false);
+        m_physics.setPlungerHeld(false);
+        m_audio.setMusicMode(MusicMode::Idle);
+        emit stateChanged();
+    } else if (m_gameState == "paused") {
+        m_gameState = "playing";
+        m_frameClock.restart();
+        m_audio.setMusicMode(m_multiballActive ? MusicMode::Multiball : MusicMode::Playing);
+        emit stateChanged();
+    }
+}
+
+void Backend::setLeftFlipper(bool pressed) {
+    if (m_gameState != "playing")
+        return;
+    if (pressed != m_leftHeld) {
+        m_leftHeld = pressed;
+        if (!m_tilted)
+            m_audio.playSfx(pressed ? SoundEffect::FlipperUp : SoundEffect::FlipperDown, pressed ? 0.72f : 0.35f, 0.98f);
+    }
+    m_physics.setLeftFlipper(pressed);
+}
+
+void Backend::setRightFlipper(bool pressed) {
+    if (m_gameState != "playing")
+        return;
+    if (pressed != m_rightHeld) {
+        m_rightHeld = pressed;
+        if (!m_tilted)
+            m_audio.playSfx(pressed ? SoundEffect::FlipperUp : SoundEffect::FlipperDown, pressed ? 0.75f : 0.35f, 1.04f);
+    }
+    m_physics.setRightFlipper(pressed);
+}
+
+void Backend::setPlungerHeld(bool held) {
+    if (m_gameState != "playing")
+        return;
+    const bool releasing = !held && m_physics.plungerPull() > 0.05 && m_physics.hasBallInPlunger();
+    m_physics.setPlungerHeld(held);
+    if (releasing)
+        m_audio.playSfx(SoundEffect::Launch, 0.85f);
+}
+
+void Backend::nudgeLeft() { applyNudge(-1.0, -0.35); }
+void Backend::nudgeRight() { applyNudge(1.0, -0.35); }
+
+void Backend::applyNudge(double dx, double dy) {
+    if (m_gameState != "playing" || m_tilted || m_nudgeCooldown > 0.0)
+        return;
+
+    m_nudgeCooldown = 0.25;
+    m_physics.nudge(dx, dy);
+    m_tiltWarnings++;
+    m_tiltCooldown = 7.5;
+
+    if (m_tiltWarnings == 1) {
+        m_audio.playSfx(SoundEffect::Slingshot, 0.45f, 0.7f);
+        m_gamepad.rumble(0.45f, 0.25f, 95);
+        showBanner(tr("NUDGE"), tr("Careful with the Flux Capacitor!"), 1.2);
+    } else if (m_tiltWarnings == 2) {
+        m_audio.playSfx(SoundEffect::Tilt, 0.65f, 1.15f);
+        m_gamepad.rumble(0.70f, 0.40f, 160);
+        showBanner(tr("DANGER — TILT WARNING"), tr("One more bump will lock the flippers"), 1.6);
+    } else {
+        m_tilted = true;
+        m_physics.setFlippersDisabled(true);
+        m_ballBonus = 0;
+        m_audio.playSfx(SoundEffect::Tilt, 0.95f, 0.95f);
+        m_gamepad.rumble(0.95f, 0.25f, 380);
+        showBanner(tr("TILT!"), tr("Flippers offline — bonus forfeited"), 2.6);
+    }
+    emit hudChanged();
+}
+
+void Backend::submitHighScore(const QString &initials) {
+    if (m_gameState != "initials")
+        return;
+    m_highScores.record(initials, m_score, m_storyLoop, m_storyChapter);
+    m_gameState = "gameover";
+    emit highScoresChanged();
+    emit hudChanged();
+    emit stateChanged();
+}
+
+void Backend::skipHighScore() {
+    if (m_gameState != "initials")
+        return;
+    m_gameState = "gameover";
+    emit stateChanged();
+}
+
+void Backend::returnToTitle() {
+    m_physics.resetTable();
+    m_gameState = "attract";
+    m_multiballActive = false;
+    m_audio.setMusicMode(MusicMode::Idle);
+    emit stateChanged();
+    emit hudChanged();
+    emit frameUpdated();
+}
+
+void Backend::toggleSfxMute() {
+    m_audio.setSfxMuted(!m_audio.sfxMuted());
+    emit audioChanged();
+}
+
+void Backend::toggleMusicMute() {
+    m_audio.setMusicMuted(!m_audio.musicMuted());
+    emit audioChanged();
+}
+
+void Backend::toggleRumble() {
+    m_gamepad.setRumbleEnabled(!m_gamepad.rumbleEnabled());
+    if (m_gamepad.rumbleEnabled())
+        m_gamepad.rumble(0.35f, 0.45f, 90);
+    emit gamepadChanged();
+}
+
+void Backend::reloadCustomAudio() {
+    m_audio.reloadCustomAudio();
+    emit audioChanged();
+}
+
+void Backend::ensureCustomAudioFolder() {
+    QDir().mkpath(m_audio.customAudioDir());
+    m_audio.reloadCustomAudio();
+    emit audioChanged();
+}
+
+void Backend::refreshTranslations() {
+    emit hudChanged();
+    emit bannerChanged();
+}
+
+void Backend::awardPoints(long long basePoints, bool applyPlayfieldMult) {
+    if (m_tilted)
+        return;
+    const int mult = applyPlayfieldMult ? std::max(1, m_playfieldMultiplier) : 1;
+    const long long delta = basePoints * mult;
+    m_score += delta;
+    m_ballBonus += std::max(250LL, basePoints / 5);
+
+    if (m_score >= m_nextExtraBallScore) {
+        m_extraBalls++;
+        m_nextExtraBallScore += 750000;
+        m_audio.playSfx(SoundEffect::ChapterComplete, 0.85f, 1.1f);
+        showBanner(tr("EXTRA BALL AWARDED!"), tr("Score milestone reached"), 2.4);
+    }
+}
+
+void Backend::showBanner(const QString &title, const QString &subtitle, double seconds) {
+    m_bannerTitle = title;
+    m_bannerSubtitle = subtitle;
+    m_bannerTimer = seconds;
+    emit bannerChanged();
+}
+
+void Backend::boostSpeed(double deltaMph) {
+    m_speedMph = qBound(0.0, m_speedMph + deltaMph, 88.0);
+    if (m_speedMph >= 87.5 && !m_hit88Announced) {
+        m_hit88Announced = true;
+        m_timeJumpFlash = 1.0;
+        awardPoints(50000);
+        m_audio.playSfx(SoundEffect::Lightning, 0.9f);
+        m_gamepad.rumble(0.85f, 0.90f, 340);
+        showBanner(tr("88 MPH — FLUX ENGAGED!"), tr("+50,000 Speed Bonus"), 2.2);
+    }
+}
+
+void Backend::advanceStoryProgress(int amount) {
+    m_storyProgress += amount;
+    if (m_storyProgress >= storyTarget())
+        completeCurrentChapter();
+}
+
+void Backend::completeCurrentChapter() {
+    m_timeJumpFlash = 1.0;
+    m_audio.playSfx(SoundEffect::ChapterComplete, 0.95f);
+    m_gamepad.rumble(0.75f, 0.85f, 300);
+
+    switch (m_storyChapter) {
+    case 1:
+        awardPoints(100000, false);
+        m_storyChapter = 2;
+        m_storyProgress = 0;
+        m_chapter2DropCount = 0;
+        m_chapter2BumperCount = 0;
+        showBanner(tr("TIME JUMP TO 1955!"), tr("Chapter 1 Complete • +100,000"), 3.0);
+        break;
+    case 2:
+        awardPoints(150000, false);
+        m_playfieldMultiplier = std::min(6, m_storyLoop + 1);
+        m_storyChapter = 3;
+        m_storyProgress = 0;
+        showBanner(tr("FLUX RECHARGED • %1x PLAYFIELD").arg(m_playfieldMultiplier),
+                   tr("Chapter 2 Complete • +150,000"), 3.0);
+        break;
+    case 3:
+        awardPoints(200000, false);
+        m_physics.setKickbackLit(true);
+        m_extraBalls++;
+        m_storyChapter = 4;
+        m_storyProgress = 0;
+        showBanner(tr("BULLY DODGED • EXTRA BALL!"), tr("Chapter 3 Complete • +200,000"), 3.0);
+        break;
+    case 4:
+        awardPoints(250000, false);
+        m_storyChapter = 5;
+        m_storyProgress = 0;
+        m_clockTowerLocked = false;
+        showBanner(tr("CLOCK TOWER LOCK OPEN!"), tr("Shoot Clock Tower Saucer for 1.21 GW Multiball"), 3.2);
+        break;
+    case 5: {
+        const long long superJackpot = 1000000LL * m_storyLoop;
+        awardPoints(superJackpot, false);
+        m_storyLoop++;
+        m_storyChapter = 1;
+        m_storyProgress = 0;
+        m_playfieldMultiplier = std::min(6, m_storyLoop);
+        m_lightningFlash = 1.0;
+        m_audio.playSfx(SoundEffect::Lightning, 1.0f);
+        showBanner(tr("BACK TO THE PRESENT!"),
+                   tr("Loop %1 • +%2 Super Jackpot").arg(m_storyLoop).arg(superJackpot), 3.6);
+        break;
+    }
+    }
+}
+
+void Backend::startClockTowerMultiball() {
+    m_multiballActive = true;
+    m_clockTowerLocked = true;
+    m_ballSaveTimer = 12.0;
+    m_lightningFlash = 1.0;
+    m_multiballPendingSpawns = std::max(0, 3 - static_cast<int>(m_physics.balls().size()));
+    m_multiballReleaseTimer = 0.55;
+    m_audio.setMusicMode(MusicMode::Multiball);
+    m_audio.playSfx(SoundEffect::Lightning, 1.0f);
+    m_gamepad.rumble(1.0f, 1.0f, 450);
+    showBanner(tr("1.21 GIGAWATTS MULTIBALL!"), tr("Shoot Cybertruck Ramp & Orbit for Jackpots!"), 3.4);
+}
+
+void Backend::handlePhysicsEvent(const PhysicsEvent &ev) {
+    if (m_gameState != "playing")
+        return;
+
+    switch (ev.type) {
+    case PhysicsEventType::BallLaunched:
+        m_ballSaveTimer = 10.0;
+        m_skillShotTimer = 4.0;
+        boostSpeed(18.0);
+        break;
+
+    case PhysicsEventType::BumperHit:
+        awardPoints(3500);
+        boostSpeed(3.0);
+        m_audio.playSfx(SoundEffect::Bumper, 0.8f, 0.92f + 0.08f * ev.elementId);
+        m_gamepad.rumble(0.42f, 0.72f, 75);
+        if (m_storyChapter == 2 && m_chapter2BumperCount < 8) {
+            m_chapter2BumperCount++;
+            advanceStoryProgress(1);
+        }
+        break;
+
+    case PhysicsEventType::SlingshotHit:
+        awardPoints(2000);
+        boostSpeed(2.0);
+        m_audio.playSfx(SoundEffect::Slingshot, 0.72f, ev.elementId == 0 ? 0.96f : 1.05f);
+        m_gamepad.rumble(0.32f, 0.55f, 55);
+        break;
+
+    case PhysicsEventType::RolloverHit: {
+        m_audio.playSfx(SoundEffect::Rollover, 0.78f, 0.9f + 0.14f * ev.elementId);
+        if (m_skillShotTimer > 0.0) {
+            m_skillShotTimer = 0.0;
+            m_bonusMultiplier = std::min(8, m_bonusMultiplier + 1);
+            awardPoints(25000);
+            showBanner(tr("SKILL SHOT!"), tr("+25,000 • %1x Bonus Multiplier").arg(m_bonusMultiplier), 2.0);
+        } else {
+            awardPoints(5000);
+        }
+
+        const auto &lanes = m_physics.rollovers();
+        const bool allLit = std::all_of(lanes.begin(), lanes.end(), [](const RolloverLane &r) { return r.lit; });
+        if (allLit) {
+            m_bonusMultiplier = std::min(8, m_bonusMultiplier + 1);
+            awardPoints(20000);
+            m_physics.resetRollovers();
+            m_audio.playSfx(SoundEffect::ChapterComplete, 0.7f, 1.15f);
+            showBanner(tr("F-L-X COMPLETE • %1x BONUS").arg(m_bonusMultiplier), tr("+20,000 Bonus"), 2.0);
+        }
+        break;
+    }
+
+    case PhysicsEventType::DropTargetHit:
+        awardPoints(8000);
+        boostSpeed(5.0);
+        m_audio.playSfx(SoundEffect::DropTarget, 0.85f, 0.95f + 0.07f * ev.elementId);
+        m_gamepad.rumble(0.30f, 0.52f, 60);
+        if (m_storyChapter == 2 && m_chapter2DropCount < 3) {
+            m_chapter2DropCount++;
+            advanceStoryProgress(1);
+        }
+        break;
+
+    case PhysicsEventType::DropBankCleared:
+        awardPoints(30000);
+        m_audio.playSfx(SoundEffect::ChapterComplete, 0.75f, 1.05f);
+        m_gamepad.rumble(0.55f, 0.70f, 160);
+        showBanner(tr("FLUX COILS CLEARED!"), tr("+30,000 • Left Kickback Lit"), 2.2);
+        break;
+
+    case PhysicsEventType::StandupTargetHit:
+        awardPoints(10000);
+        boostSpeed(6.0);
+        m_audio.playSfx(SoundEffect::DropTarget, 0.8f, 1.18f);
+        m_gamepad.rumble(0.28f, 0.48f, 55);
+        if (m_storyChapter == 3)
+            advanceStoryProgress(1);
+        break;
+
+    case PhysicsEventType::LeftOrbitPass: {
+        m_comboCount = std::min(5, m_comboCount + 1);
+        m_comboTimer = 6.0;
+        const long long pts = 18000LL * m_comboCount;
+        awardPoints(pts);
+        boostSpeed(24.0);
+        m_audio.playSfx(SoundEffect::RampShot, 0.72f, 0.92f + 0.06f * m_comboCount);
+        m_gamepad.rumble(0.45f, 0.65f, 140);
+        if (m_storyChapter == 5 && m_multiballActive) {
+            const long long jackpot = 500000LL * m_storyLoop;
+            awardPoints(jackpot, false);
+            m_lightningFlash = 0.85;
+            m_audio.playSfx(SoundEffect::Lightning, 0.95f);
+            m_gamepad.rumble(1.0f, 0.95f, 360);
+            showBanner(tr("1.21 GW JACKPOT!"), tr("+%1 • Orbit Strike").arg(jackpot), 2.3);
+            advanceStoryProgress(1);
+        } else {
+            showBanner(tr("88 MPH SPEED TRAP • %1x COMBO").arg(m_comboCount), tr("+%1").arg(pts), 1.6);
+            if (m_storyChapter == 1 || m_storyChapter == 3)
+                advanceStoryProgress(1);
+        }
+        break;
+    }
+
+    case PhysicsEventType::CybertruckRampShot: {
+        m_comboCount = std::min(5, m_comboCount + 1);
+        m_comboTimer = 6.5;
+        const long long pts = 35000LL * m_comboCount;
+        awardPoints(pts);
+        boostSpeed(30.0);
+        m_audio.playSfx(SoundEffect::RampShot, 0.95f, 1.0f + 0.06f * m_comboCount);
+        m_gamepad.rumble(0.68f, 0.88f, 220);
+
+        if (m_storyChapter == 5 && m_multiballActive) {
+            const long long jackpot = 500000LL * m_storyLoop;
+            awardPoints(jackpot, false);
+            m_lightningFlash = 1.0;
+            m_audio.playSfx(SoundEffect::Lightning, 1.0f);
+            m_gamepad.rumble(1.0f, 1.0f, 400);
+            showBanner(tr("CYBERTRUCK JACKPOT!"), tr("+%1 • 1.21 GW Surge").arg(jackpot), 2.4);
+            advanceStoryProgress(1);
+        } else {
+            showBanner(tr("CYBERTRUCK RAMP • %1x COMBO").arg(m_comboCount), tr("+%1").arg(pts), 2.0);
+            if (m_storyChapter == 1 || m_storyChapter == 4)
+                advanceStoryProgress(1);
+        }
+        break;
+    }
+
+    case PhysicsEventType::ClockTowerSaucer:
+        m_audio.playSfx(SoundEffect::SaucerLock, 0.9f);
+        m_gamepad.rumble(0.55f, 0.60f, 180);
+        boostSpeed(18.0);
+        if (m_storyChapter == 5 && !m_multiballActive) {
+            awardPoints(75000);
+            startClockTowerMultiball();
+        } else if (m_storyChapter == 5 && m_multiballActive) {
+            const long long jackpot = 500000LL * m_storyLoop;
+            awardPoints(jackpot, false);
+            m_lightningFlash = 0.9;
+            m_audio.playSfx(SoundEffect::Lightning, 0.95f);
+            m_gamepad.rumble(1.0f, 1.0f, 380);
+            showBanner(tr("CLOCK TOWER JACKPOT!"), tr("+%1").arg(jackpot), 2.3);
+            advanceStoryProgress(1);
+        } else {
+            awardPoints(25000);
+            showBanner(tr("CLOCK TOWER CHARGE"), tr("+25,000 • Flux Capacitor Pulsing"), 1.8);
+        }
+        break;
+
+    case PhysicsEventType::KickbackSaved:
+        awardPoints(15000);
+        m_audio.playSfx(SoundEffect::Kickback, 0.92f);
+        m_gamepad.rumble(0.75f, 0.65f, 170);
+        showBanner(tr("FLUX KICKBACK SAVE!"), tr("Outlane deflected"), 1.8);
+        break;
+
+    case PhysicsEventType::FlipperHit:
+        if (ev.speed > 420.0)
+            m_gamepad.rumble(0.14f, 0.30f, 38);
+        break;
+
+    case PhysicsEventType::WallHit:
+        if (ev.speed > 420.0)
+            m_audio.playSfx(SoundEffect::FlipperDown, 0.18f, 1.3f);
+        break;
+
+    case PhysicsEventType::BallDrained:
+        handleBallDrained();
+        break;
+    }
+}
+
+void Backend::handleBallDrained() {
+    // Flux Shield ball-save immediately puts the drained ball back in play.
+    if (m_ballSaveTimer > 0.0 && !m_tilted) {
+        m_physics.spawnExtraBallFromSaucer();
+        m_audio.playSfx(SoundEffect::Kickback, 0.85f, 1.15f);
+        showBanner(tr("FLUX SHIELD SAVED!"), tr("Ball relaunched from Clock Tower"), 2.0);
+        return;
+    }
+
+    // If multiball drops down to a single ball, exit multiball music smoothly.
+    if (m_multiballActive && m_physics.balls().size() <= 1 && m_multiballPendingSpawns == 0) {
+        m_multiballActive = false;
+        m_audio.setMusicMode(MusicMode::Playing);
+    }
+
+    // Wait until the final active ball drains before ending the turn.
+    if (!m_physics.balls().isEmpty() || m_multiballPendingSpawns > 0)
+        return;
+
+    m_audio.playSfx(SoundEffect::Drain, 0.85f);
+
+    if (!m_tilted && m_ballBonus > 0) {
+        const long long totalBonus = m_ballBonus * m_bonusMultiplier;
+        m_score += totalBonus;
+        showBanner(tr("END OF BALL BONUS"),
+                   tr("%1 × %2x = +%3").arg(m_ballBonus).arg(m_bonusMultiplier).arg(totalBonus), 2.2);
+    }
+
+    m_nextBallDelay = 1.5;
+}
+
+void Backend::serveNextBall() {
+    m_tilted = false;
+    m_tiltWarnings = 0;
+    m_physics.setFlippersDisabled(false);
+    m_ballBonus = 0;
+    m_bonusMultiplier = 1;
+    m_comboCount = 0;
+    m_comboTimer = 0.0;
+    m_speedMph = 0.0;
+    m_hit88Announced = false;
+    m_physics.resetRollovers();
+    m_physics.setKickbackLit(true);
+
+    if (m_extraBalls > 0) {
+        m_extraBalls--;
+        m_physics.spawnBallInPlunger();
+        showBanner(tr("SHOOT AGAIN — EXTRA BALL!"), tr("Hold Space to launch"), 2.2);
+        emit hudChanged();
+        return;
+    }
+
+    if (m_ball < maxBalls()) {
+        m_ball++;
+        m_physics.spawnBallInPlunger();
+        showBanner(tr("BALL %1 OF %2").arg(m_ball).arg(maxBalls()), storyTitle(), 2.2);
+        emit hudChanged();
+        return;
+    }
+
+    // Game Over — check if score qualifies for the Top 10 arcade leaderboard.
+    m_audio.setMusicMode(MusicMode::Idle);
+    m_audio.playSfx(SoundEffect::GameOver, 0.9f);
+    if (m_highScores.qualifies(m_score)) {
+        m_gameState = "initials";
+        showBanner(tr("NEW HIGH SCORE!"), tr("Enter your 3-letter initials"), 3.0);
+    } else {
+        m_gameState = "gameover";
+        showBanner(tr("GAME OVER"), tr("Press Space to play again"), 3.0);
+    }
+    emit stateChanged();
+    emit hudChanged();
+}
+
+void Backend::stepSimulation(double dt) {
+    const double clampedDt = qBound(0.0, dt, 0.05);
+    m_fluxPulse = std::fmod(m_fluxPulse + clampedDt * (m_multiballActive ? 5.5 : 2.2), 6.2831853);
+    m_lightningFlash = std::max(0.0, m_lightningFlash - clampedDt * 2.2);
+    m_timeJumpFlash = std::max(0.0, m_timeJumpFlash - clampedDt * 1.8);
+
+    if (m_bannerTimer > 0.0) {
+        m_bannerTimer = std::max(0.0, m_bannerTimer - clampedDt);
+        if (m_bannerTimer == 0.0)
+            emit bannerChanged();
+    }
+
+    if (m_gameState != "playing") {
+        emit frameUpdated();
+        return;
+    }
+
+    // Decay timers.
+    if (m_ballSaveTimer > 0.0)
+        m_ballSaveTimer = std::max(0.0, m_ballSaveTimer - clampedDt);
+    if (m_skillShotTimer > 0.0)
+        m_skillShotTimer = std::max(0.0, m_skillShotTimer - clampedDt);
+    if (m_comboTimer > 0.0) {
+        m_comboTimer = std::max(0.0, m_comboTimer - clampedDt);
+        if (m_comboTimer == 0.0)
+            m_comboCount = 0;
+    }
+    if (m_nudgeCooldown > 0.0)
+        m_nudgeCooldown = std::max(0.0, m_nudgeCooldown - clampedDt);
+    if (m_tiltCooldown > 0.0) {
+        m_tiltCooldown = std::max(0.0, m_tiltCooldown - clampedDt);
+        if (m_tiltCooldown == 0.0 && !m_tilted && m_tiltWarnings > 0)
+            m_tiltWarnings--;
+    }
+
+    // Gradual Cybertruck speedometer bleed when not actively hitting orbits/ramps.
+    if (m_speedMph > 0.0 && !m_physics.hasBallInPlunger()) {
+        m_speedMph = std::max(0.0, m_speedMph - clampedDt * 2.4);
+        if (m_speedMph < 70.0)
+            m_hit88Announced = false;
+    }
+
+    // Staggered Multiball launches from the Clock Tower saucer.
+    if (m_multiballPendingSpawns > 0) {
+        m_multiballReleaseTimer -= clampedDt;
+        if (m_multiballReleaseTimer <= 0.0) {
+            m_physics.spawnExtraBallFromSaucer();
+            m_audio.playSfx(SoundEffect::Launch, 0.8f, 1.15f);
+            m_multiballPendingSpawns--;
+            m_multiballReleaseTimer = 0.65;
+        }
+    }
+
+    // Delay before serving the next ball so the player can read the end-of-ball bonus.
+    if (m_nextBallDelay > 0.0) {
+        m_nextBallDelay -= clampedDt;
+        if (m_nextBallDelay <= 0.0)
+            serveNextBall();
+    }
+
+    const auto events = m_physics.step(clampedDt);
+    for (const auto &ev : events)
+        handlePhysicsEvent(ev);
+
+    emit hudChanged();
+    emit frameUpdated();
+}
+
+void Backend::pollGamepad() {
+    const auto pad = m_gamepad.poll();
+    if (!m_gamepad.isConnected())
+        return;
+
+    if (m_gameState == "attract" || m_gameState == "gameover") {
+        if (pad.startPressed)
+            startGame();
+        return;
+    }
+
+    if (m_gameState == "paused") {
+        if (pad.pausePressed)
+            togglePause();
+        return;
+    }
+
+    if (m_gameState != "playing")
+        return;
+
+    if (pad.pausePressed) {
+        togglePause();
+        return;
+    }
+
+    // Analog triggers drive flipper elevation & speed unless keyboard overrides.
+    if (!m_leftHeld) {
+        const bool nowLeft = pad.leftTrigger > 0.12;
+        if (nowLeft != m_padLeftActive) {
+            m_padLeftActive = nowLeft;
+            if (!m_tilted) {
+                m_audio.playSfx(nowLeft ? SoundEffect::FlipperUp : SoundEffect::FlipperDown,
+                                nowLeft ? static_cast<float>(0.40 + 0.35 * pad.leftTrigger) : 0.32f, 0.98f);
+                if (nowLeft)
+                    m_gamepad.rumble(0.10f * static_cast<float>(pad.leftTrigger),
+                                     0.22f * static_cast<float>(pad.leftTrigger), 28);
+            }
+        }
+        m_physics.setLeftFlipperAnalog(pad.leftTrigger);
+    }
+
+    if (!m_rightHeld) {
+        const bool nowRight = pad.rightTrigger > 0.12;
+        if (nowRight != m_padRightActive) {
+            m_padRightActive = nowRight;
+            if (!m_tilted) {
+                m_audio.playSfx(nowRight ? SoundEffect::FlipperUp : SoundEffect::FlipperDown,
+                                nowRight ? static_cast<float>(0.42 + 0.35 * pad.rightTrigger) : 0.32f, 1.04f);
+                if (nowRight)
+                    m_gamepad.rumble(0.10f * static_cast<float>(pad.rightTrigger),
+                                     0.22f * static_cast<float>(pad.rightTrigger), 28);
+            }
+        }
+        m_physics.setRightFlipperAnalog(pad.rightTrigger);
+    }
+
+    // Right analog stick down pulls the spring plunger; releasing launches proportionally!
+    if (pad.plungerJustReleased) {
+        if (m_physics.releasePlunger(pad.plungerReleaseStrength)) {
+            m_audio.playSfx(SoundEffect::Launch, static_cast<float>(0.55 + 0.40 * pad.plungerReleaseStrength));
+            m_gamepad.rumble(static_cast<float>(0.25 + 0.55 * pad.plungerReleaseStrength), 0.45f, 110);
+        }
+    } else if (pad.plungerPull > 0.0 || m_physics.hasBallInPlunger()) {
+        m_physics.setPlungerAnalog(pad.plungerPull);
+    }
+
+    if (pad.nudgeLeftTriggered)
+        nudgeLeft();
+    if (pad.nudgeRightTriggered)
+        nudgeRight();
+}
+
+void Backend::onTick() {
+    pollGamepad();
+    const double dt = static_cast<double>(m_frameClock.restart()) / 1000.0;
+    stepSimulation(dt);
+}

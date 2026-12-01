@@ -1,0 +1,932 @@
+#include "physics.h"
+
+#include <QtMath>
+#include <algorithm>
+#include <cmath>
+
+namespace {
+constexpr double Gravity = 760.0;
+constexpr double MaxBallSpeed = 1650.0;
+constexpr double FlipperUpSpeed = 24.0;   // rad/s snappy solenoid actuation
+constexpr double FlipperDownSpeed = 15.0; // rad/s return spring
+constexpr int SubSteps = 8;
+constexpr double Pi = 3.14159265358979323846;
+
+double degToRad(double deg) { return deg * Pi / 180.0; }
+
+double dot(double ax, double ay, double bx, double by) { return ax * bx + ay * by; }
+
+QPointF samplePolyline(const QVector<QPointF> &pts, double t) {
+    if (pts.isEmpty())
+        return {};
+    if (pts.size() == 1 || t <= 0.0)
+        return pts.first();
+    if (t >= 1.0)
+        return pts.last();
+
+    double total = 0.0;
+    QVector<double> segLens;
+    segLens.reserve(pts.size() - 1);
+    for (int i = 0; i + 1 < pts.size(); ++i) {
+        const double len = std::hypot(pts[i + 1].x() - pts[i].x(), pts[i + 1].y() - pts[i].y());
+        segLens.append(len);
+        total += len;
+    }
+    double target = t * total;
+    for (int i = 0; i < segLens.size(); ++i) {
+        if (target <= segLens[i] || i == segLens.size() - 1) {
+            const double u = segLens[i] > 1e-6 ? target / segLens[i] : 0.0;
+            return {pts[i].x() + (pts[i + 1].x() - pts[i].x()) * u,
+                    pts[i].y() + (pts[i + 1].y() - pts[i].y()) * u};
+        }
+        target -= segLens[i];
+    }
+    return pts.last();
+}
+} // namespace
+
+QPointF Flipper::tip() const {
+    return {pivot.x() + std::cos(angle) * length, pivot.y() + std::sin(angle) * length};
+}
+
+PinballPhysics::PinballPhysics() {
+    buildGeometry();
+    resetTable();
+}
+
+double PinballPhysics::randUnit() {
+    m_rngState = m_rngState * 1664525u + 1013904223u;
+    return static_cast<double>((m_rngState >> 8) & 0xFFFFFFu) / static_cast<double>(0x1000000u);
+}
+
+void PinballPhysics::addArcWalls(QPointF center, double rx, double ry, double startDeg, double endDeg, int segments,
+                                 double restitution) {
+    for (int i = 0; i < segments; ++i) {
+        const double t0 = degToRad(startDeg + (endDeg - startDeg) * (static_cast<double>(i) / segments));
+        const double t1 = degToRad(startDeg + (endDeg - startDeg) * (static_cast<double>(i + 1) / segments));
+        WallSegment seg;
+        seg.a = {center.x() + std::cos(t0) * rx, center.y() + std::sin(t0) * ry};
+        seg.b = {center.x() + std::cos(t1) * rx, center.y() + std::sin(t1) * ry};
+        seg.restitution = restitution;
+        m_walls.append(seg);
+    }
+}
+
+void PinballPhysics::buildGeometry() {
+    m_walls.clear();
+    m_flippers.clear();
+    m_bumpers.clear();
+    m_dropTargets.clear();
+    m_standupTargets.clear();
+    m_rollovers.clear();
+    m_rampPath.clear();
+
+    // Outer cabinet arch: smooth ellipse from right plunger wall (524, 240)
+    // over the top (271, 20) down to the left wall (18, 240).
+    addArcWalls({271.0, 240.0}, 253.0, 220.0, 0.0, -180.0, 40, 0.50);
+
+    // Left outer wall and right plunger outer wall.
+    m_walls.append({{18.0, 240.0}, {18.0, 842.0}, 0.52});
+    m_walls.append({{524.0, 240.0}, {524.0, 982.0}, 0.45});
+
+    // Plunger shooter lane inner divider wall with curved top exit lip.
+    m_walls.append({{486.0, 982.0}, {486.0, 268.0}, 0.48});
+    addArcWalls({374.0, 268.0}, 112.0, 118.0, 0.0, -52.0, 10, 0.50);
+
+    // One-way gate across top of plunger lane: lets launched balls exit upward
+    // to the left, but blocks playfield balls from falling back into the lane.
+    {
+        WallSegment gate;
+        gate.a = {486.0, 268.0};
+        gate.b = {524.0, 232.0};
+        gate.restitution = 0.5;
+        gate.oneWay = true;
+        gate.passNormal = {-0.7071, -0.7071};
+        m_walls.append(gate);
+    }
+
+    // Upper-left orbit inner guide separates the 88 MPH Speed Trap lane from
+    // the Clock Tower saucer and top rollovers.
+    addArcWalls({160.0, 248.0}, 92.0, 118.0, -172.0, -108.0, 10, 0.55);
+
+    // Top F-L-X rollover lane divider fins.
+    const double finX[4] = {174.0, 228.0, 282.0, 336.0};
+    for (int i = 0; i < 4; ++i) {
+        const double topY = (i == 0 || i == 3) ? 102.0 : 92.0;
+        m_walls.append({{finX[i], topY}, {finX[i], 160.0}, 0.55});
+    }
+
+    m_rollovers = {
+        {0, "F", {201.0, 128.0}, 17.0, false, 0.0, 0.0},
+        {1, "L", {255.0, 128.0}, 17.0, false, 0.0, 0.0},
+        {2, "X", {309.0, 128.0}, 17.0, false, 0.0, 0.0},
+    };
+
+    // Three 1.21 GW Tesla Coil pop bumpers in the upper-mid playfield.
+    m_bumpers = {
+        {0, {282.0, 234.0}, 26.0, 670.0, 0.0},
+        {1, {216.0, 304.0}, 26.0, 670.0, 0.0},
+        {2, {344.0, 312.0}, 26.0, 670.0, 0.0},
+    };
+
+    // Clock Tower saucer deflector guide (upper-left lip behind the lock hole).
+    addArcWalls(m_saucerCenter, 36.0, 36.0, -160.0, -45.0, 8, 0.55);
+
+    // Cybertruck Steel Ramp mouth guide posts on mid-left (upper-right flipper target).
+    m_walls.append({{18.0, 332.0}, {108.0, 344.0}, 0.58});
+    m_walls.append({{18.0, 422.0}, {100.0, 412.0}, 0.58});
+
+    // Elevated stainless-steel Cybertruck ramp spline: accelerates up-left,
+    // arcs over the upper-left playfield, and feeds smoothly into the left inlane.
+    m_rampPath = {
+        {96.0, 378.0},
+        {42.0, 366.0},
+        {30.0, 310.0},
+        {38.0, 210.0},
+        {64.0, 142.0},
+        {116.0, 118.0},
+        {62.0, 180.0},
+        {40.0, 320.0},
+        {50.0, 520.0},
+        {72.0, 710.0},
+    };
+
+    // Upper-right flipper feed guide (channels balls cleanly onto the upper flipper
+    // with zero dead pockets behind the pivot).
+    m_walls.append({{486.0, 346.0}, {468.0, 428.0}, 0.45});
+    m_walls.append({{468.0, 428.0}, {452.0, 466.0}, 0.42});
+    m_walls.append({{452.0, 476.0}, {486.0, 514.0}, 0.50});
+
+    // Left 3-target Flux Drop Bank ("1", "9", "5") along mid-left wall.
+    m_dropTargets = {
+        {0, "1", {30.0, 462.0}, {38.0, 496.0}, false, 0.0},
+        {1, "9", {40.0, 504.0}, {48.0, 538.0}, false, 0.0},
+        {2, "5", {50.0, 546.0}, {58.0, 580.0}, false, 0.0},
+    };
+    // Backstop behind drop targets so dropped targets reveal the cabinet wall cleanly.
+    m_walls.append({{18.0, 452.0}, {52.0, 592.0}, 0.52});
+
+    // Right standup targets ("Bully Targets") below the upper flipper.
+    m_standupTargets = {
+        {0, "B1", {476.0, 548.0}, {476.0, 588.0}, 0.0, 0.0},
+        {1, "B2", {476.0, 600.0}, {476.0, 640.0}, 0.0, 0.0},
+    };
+
+    // Outlane / Inlane dividers (symmetric around playfield center x = 252).
+    m_walls.append({{54.0, 686.0}, {54.0, 804.0}, 0.45});
+    m_walls.append({{450.0, 686.0}, {450.0, 804.0}, 0.45});
+
+    // Inlane guide rails feeding smoothly into bottom flipper pivots.
+    m_walls.append({{54.0, 804.0}, {154.0, 882.0}, 0.35});
+    m_walls.append({{450.0, 804.0}, {350.0, 882.0}, 0.35});
+
+    // Lower apron walls guiding outlane drains cleanly into the trough.
+    m_walls.append({{18.0, 842.0}, {162.0, 938.0}, 0.35});
+    m_walls.append({{162.0, 938.0}, {190.0, 996.0}, 0.35});
+    m_walls.append({{486.0, 842.0}, {342.0, 938.0}, 0.35});
+    m_walls.append({{342.0, 938.0}, {314.0, 996.0}, 0.35});
+
+    // Left Slingshot triangle (diagonal face is active kicker).
+    m_walls.append({{92.0, 694.0}, {92.0, 786.0}, 0.55});
+    m_walls.append({{92.0, 786.0}, {148.0, 822.0}, 0.55});
+    m_walls.append({{92.0, 694.0}, {148.0, 822.0}, 0.85, true, 0});
+
+    // Right Slingshot triangle (diagonal face is active kicker).
+    m_walls.append({{412.0, 694.0}, {412.0, 786.0}, 0.55});
+    m_walls.append({{412.0, 786.0}, {356.0, 822.0}, 0.55});
+    m_walls.append({{412.0, 694.0}, {356.0, 822.0}, 0.85, true, 1});
+
+    // Flippers:
+    // 0: Bottom-Left, 1: Bottom-Right, 2: Extra Upper-Right (shoots Cybertruck Ramp & Clock Tower).
+    Flipper left;
+    left.id = 0;
+    left.pivot = {154.0, 882.0};
+    left.length = 78.0;
+    left.restAngle = degToRad(27.0);
+    left.activeAngle = degToRad(-28.0);
+    left.angle = left.restAngle;
+
+    Flipper right;
+    right.id = 1;
+    right.pivot = {350.0, 882.0};
+    right.length = 78.0;
+    right.restAngle = degToRad(153.0);
+    right.activeAngle = degToRad(208.0);
+    right.angle = right.restAngle;
+
+    Flipper upper;
+    upper.id = 2;
+    upper.pivot = {452.0, 466.0};
+    upper.length = 64.0;
+    upper.baseRadius = 9.0;
+    upper.tipRadius = 6.5;
+    upper.restAngle = degToRad(150.0);
+    upper.activeAngle = degToRad(204.0);
+    upper.angle = upper.restAngle;
+
+    m_flippers = {left, right, upper};
+}
+
+void PinballPhysics::resetTable() {
+    m_balls.clear();
+    m_sparks.clear();
+    m_leftPressed = false;
+    m_rightPressed = false;
+    m_leftPressure = 0.0;
+    m_rightPressure = 0.0;
+    m_leftPower = 1.0;
+    m_rightPower = 1.0;
+    m_flippersDisabled = false;
+    m_plungerHeld = false;
+    m_plungerPull = 0.0;
+    m_kickbackLit = true;
+    m_kickbackFlash = 0.0;
+    m_saucerCooldown = 0.0;
+    m_saucerGlow = 0.0;
+    m_rampGlow = 0.0;
+    m_orbitCooldown = 0.0;
+    m_dropBankResetTimer = 0.0;
+    m_slingFlash[0] = m_slingFlash[1] = 0.0;
+    m_shakeX = m_shakeY = 0.0;
+
+    for (auto &f : m_flippers) {
+        f.angle = f.restAngle;
+        f.angularVelocity = 0.0;
+        f.pressed = false;
+    }
+    for (auto &b : m_bumpers)
+        b.flash = 0.0;
+    for (auto &d : m_dropTargets) {
+        d.dropped = false;
+        d.flash = 0.0;
+    }
+    for (auto &s : m_standupTargets) {
+        s.flash = 0.0;
+        s.cooldown = 0.0;
+    }
+    resetRollovers();
+}
+
+void PinballPhysics::resetRollovers() {
+    for (auto &r : m_rollovers) {
+        r.lit = false;
+        r.flash = 0.0;
+        r.cooldown = 0.0;
+    }
+}
+
+void PinballPhysics::spawnBallInPlunger() {
+    PinballBall ball;
+    ball.id = m_nextBallId++;
+    ball.x = TableMetrics::PlungerCenterX;
+    ball.y = TableMetrics::PlungerRestY - ball.radius - 1.0;
+    ball.inPlungerLane = true;
+    m_balls.append(ball);
+}
+
+void PinballPhysics::spawnExtraBallFromSaucer() {
+    PinballBall ball;
+    ball.id = m_nextBallId++;
+    ball.x = m_saucerCenter.x() + 14.0;
+    ball.y = m_saucerCenter.y() + 18.0;
+    ball.vx = 230.0 + (randUnit() - 0.5) * 90.0;
+    ball.vy = 390.0 + randUnit() * 80.0;
+    ball.inPlungerLane = false;
+    m_balls.append(ball);
+    m_saucerCooldown = 1.0;
+    m_saucerGlow = 1.0;
+    emitSparks(m_saucerCenter.x(), m_saucerCenter.y(), 16, 320.0, true);
+}
+
+void PinballPhysics::clearBalls() {
+    m_balls.clear();
+}
+
+bool PinballPhysics::hasBallInPlunger() const {
+    for (const auto &b : m_balls)
+        if (b.inPlungerLane && b.x > TableMetrics::PlungerDividerX)
+            return true;
+    return false;
+}
+
+void PinballPhysics::setLeftFlipper(bool pressed) {
+    if (pressed && !m_leftPressed && !m_flippersDisabled)
+        cycleRollovers(false);
+    m_leftPressed = pressed;
+    m_leftPressure = pressed ? 1.0 : 0.0;
+    m_leftPower = 1.0;
+}
+
+void PinballPhysics::setRightFlipper(bool pressed) {
+    if (pressed && !m_rightPressed && !m_flippersDisabled)
+        cycleRollovers(true);
+    m_rightPressed = pressed;
+    m_rightPressure = pressed ? 1.0 : 0.0;
+    m_rightPower = 1.0;
+}
+
+void PinballPhysics::setLeftFlipperAnalog(double pressure) {
+    const double clamped = qBound(0.0, pressure, 1.0);
+    const double delta = clamped - m_leftPressure;
+    const bool nowActive = clamped > 0.12;
+    if (nowActive && !m_leftPressed && !m_flippersDisabled)
+        cycleRollovers(false);
+    m_leftPressed = nowActive;
+    // Fast/deep trigger pulls drive full solenoid snap; gentle partial pulls stay soft for cradling.
+    if (delta > 0.0)
+        m_leftPower = qBound(0.32, clamped * 0.65 + std::min(1.0, delta * 6.5) * 0.55, 1.15);
+    else if (!nowActive)
+        m_leftPower = 1.0;
+    m_leftPressure = clamped;
+}
+
+void PinballPhysics::setRightFlipperAnalog(double pressure) {
+    const double clamped = qBound(0.0, pressure, 1.0);
+    const double delta = clamped - m_rightPressure;
+    const bool nowActive = clamped > 0.12;
+    if (nowActive && !m_rightPressed && !m_flippersDisabled)
+        cycleRollovers(true);
+    m_rightPressed = nowActive;
+    if (delta > 0.0)
+        m_rightPower = qBound(0.32, clamped * 0.65 + std::min(1.0, delta * 6.5) * 0.55, 1.15);
+    else if (!nowActive)
+        m_rightPower = 1.0;
+    m_rightPressure = clamped;
+}
+
+void PinballPhysics::setFlippersDisabled(bool disabled) {
+    m_flippersDisabled = disabled;
+}
+
+void PinballPhysics::setPlungerAnalog(double pull) {
+    if (!m_plungerHeld)
+        m_plungerPull = qBound(0.0, pull, 1.0);
+}
+
+bool PinballPhysics::releasePlunger(double strength) {
+    const double power = qBound(0.0, strength, 1.0);
+    m_plungerPull = 0.0;
+    if (power <= 0.05)
+        return false;
+
+    const double launchSpeed = 680.0 + power * 890.0 + (randUnit() - 0.5) * 30.0;
+    bool launched = false;
+    for (auto &ball : m_balls) {
+        if (ball.inPlungerLane && ball.x > TableMetrics::PlungerDividerX && ball.y > 760.0) {
+            ball.vy = -launchSpeed;
+            ball.vx = (randUnit() - 0.5) * 14.0;
+            emitSparks(ball.x, ball.y + ball.radius, 10, 220.0, true);
+            launched = true;
+        }
+    }
+    return launched;
+}
+
+void PinballPhysics::setPlungerHeld(bool held) {
+    if (!held && m_plungerHeld && m_plungerPull > 0.05)
+        releasePlunger(m_plungerPull);
+    m_plungerHeld = held;
+}
+
+void PinballPhysics::nudge(double dx, double dy) {
+    m_shakeX = qBound(-8.0, m_shakeX + dx * 6.0, 8.0);
+    m_shakeY = qBound(-8.0, m_shakeY + dy * 5.0, 8.0);
+    for (auto &ball : m_balls) {
+        if (!ball.inPlungerLane && !ball.onRamp && !ball.lockedInSaucer) {
+            ball.vx += dx * 190.0;
+            ball.vy += dy * 130.0 - 55.0;
+        }
+    }
+}
+
+void PinballPhysics::cycleRollovers(bool right) {
+    if (m_rollovers.size() < 2)
+        return;
+    if (right) {
+        const bool last = m_rollovers.last().lit;
+        for (int i = m_rollovers.size() - 1; i > 0; --i)
+            m_rollovers[i].lit = m_rollovers[i - 1].lit;
+        m_rollovers[0].lit = last;
+    } else {
+        const bool first = m_rollovers.first().lit;
+        for (int i = 0; i + 1 < m_rollovers.size(); ++i)
+            m_rollovers[i].lit = m_rollovers[i + 1].lit;
+        m_rollovers.last().lit = first;
+    }
+}
+
+void PinballPhysics::emitSparks(double x, double y, int count, double baseSpeed, bool accent) {
+    for (int i = 0; i < count; ++i) {
+        if (m_sparks.size() > 140)
+            m_sparks.removeFirst();
+        const double ang = randUnit() * 2.0 * Pi;
+        const double spd = baseSpeed * (0.35 + randUnit() * 0.9);
+        SparkParticle p;
+        p.x = x;
+        p.y = y;
+        p.vx = std::cos(ang) * spd;
+        p.vy = std::sin(ang) * spd;
+        p.maxLife = 0.18 + randUnit() * 0.24;
+        p.life = p.maxLife;
+        p.accentColor = accent || (i % 2 == 0);
+        m_sparks.append(p);
+    }
+}
+
+void PinballPhysics::stepFlippers(double dt) {
+    for (auto &f : m_flippers) {
+        const double pressure = m_flippersDisabled ? 0.0 : (f.id == 0 ? m_leftPressure : m_rightPressure);
+        const double power = f.id == 0 ? m_leftPower : m_rightPower;
+        f.pressed = pressure > 0.12;
+
+        // Analog target elevation scales smoothly with trigger pressure.
+        const double target = f.restAngle + (f.activeAngle - f.restAngle) * pressure;
+        const double diff = target - f.angle;
+        const bool movingUp = (f.id == 0 && diff < 0.0) || (f.id != 0 && diff > 0.0);
+        const double upSpeed = FlipperUpSpeed * power;
+        const double maxDelta = (movingUp ? upSpeed : FlipperDownSpeed) * dt;
+        const double prev = f.angle;
+        if (std::abs(diff) <= maxDelta) {
+            f.angle = target;
+        } else {
+            f.angle += (diff > 0.0 ? maxDelta : -maxDelta);
+        }
+        f.angularVelocity = dt > 1e-6 ? (f.angle - prev) / dt : 0.0;
+    }
+}
+
+void PinballPhysics::resolveWallCollision(PinballBall &ball, const WallSegment &wall, QVector<PhysicsEvent> &events) {
+    const double abx = wall.b.x() - wall.a.x();
+    const double aby = wall.b.y() - wall.a.y();
+    const double lenSq = abx * abx + aby * aby;
+    if (lenSq < 1e-6)
+        return;
+
+    const double t = qBound(0.0, ((ball.x - wall.a.x()) * abx + (ball.y - wall.a.y()) * aby) / lenSq, 1.0);
+    const double cx = wall.a.x() + abx * t;
+    const double cy = wall.a.y() + aby * t;
+    const double dx = ball.x - cx;
+    const double dy = ball.y - cy;
+    const double distSq = dx * dx + dy * dy;
+    const double minDist = ball.radius + 2.0;
+
+    if (distSq >= minDist * minDist || distSq < 1e-9)
+        return;
+
+    // One-way gates allow balls traveling in the pass direction to slip straight through.
+    if (wall.oneWay) {
+        if (dot(ball.vx, ball.vy, wall.passNormal.x(), wall.passNormal.y()) > 0.0)
+            return;
+    }
+
+    const double dist = std::sqrt(distSq);
+    const double nx = dx / dist;
+    const double ny = dy / dist;
+
+    // Separate ball out of wall overlap.
+    ball.x += nx * (minDist - dist);
+    ball.y += ny * (minDist - dist);
+
+    const double vn = ball.vx * nx + ball.vy * ny;
+    if (vn < 0.0) {
+        const double impactSpeed = -vn;
+        if (wall.isSlingshot && impactSpeed > 95.0) {
+            // Active slingshot rubber fires the ball briskly across the lower playfield.
+            const double kick = std::max(560.0, impactSpeed * 1.35);
+            ball.vx += nx * (impactSpeed + kick);
+            ball.vy += ny * (impactSpeed + kick) - 65.0;
+            if (wall.slingshotId >= 0 && wall.slingshotId < 2)
+                m_slingFlash[wall.slingshotId] = 1.0;
+            emitSparks(cx, cy, 10, 260.0, true);
+            events.append({PhysicsEventType::SlingshotHit, wall.slingshotId, cx, cy, impactSpeed});
+        } else {
+            ball.vx -= (1.0 + wall.restitution) * vn * nx;
+            ball.vy -= (1.0 + wall.restitution) * vn * ny;
+            // Subtle tangential damping mimics steel-on-rubber/wood rolling friction.
+            const double tx = -ny;
+            const double ty = nx;
+            const double vt = ball.vx * tx + ball.vy * ty;
+            ball.vx -= vt * 0.015 * tx;
+            ball.vy -= vt * 0.015 * ty;
+            if (impactSpeed > 260.0) {
+                emitSparks(cx, cy, 4, 140.0, false);
+                events.append({PhysicsEventType::WallHit, -1, cx, cy, impactSpeed});
+            }
+        }
+    }
+}
+
+void PinballPhysics::resolveFlipperCollision(PinballBall &ball, const Flipper &flipper, QVector<PhysicsEvent> &events) {
+    const QPointF tip = flipper.tip();
+    const double abx = tip.x() - flipper.pivot.x();
+    const double aby = tip.y() - flipper.pivot.y();
+    const double lenSq = abx * abx + aby * aby;
+    const double t = qBound(0.0, ((ball.x - flipper.pivot.x()) * abx + (ball.y - flipper.pivot.y()) * aby) / lenSq, 1.0);
+
+    const double cx = flipper.pivot.x() + abx * t;
+    const double cy = flipper.pivot.y() + aby * t;
+    const double flipperRadius = flipper.baseRadius + (flipper.tipRadius - flipper.baseRadius) * t;
+    const double dx = ball.x - cx;
+    const double dy = ball.y - cy;
+    const double distSq = dx * dx + dy * dy;
+    const double minDist = ball.radius + flipperRadius;
+
+    if (distSq >= minDist * minDist || distSq < 1e-9)
+        return;
+
+    const double dist = std::sqrt(distSq);
+    const double nx = dx / dist;
+    const double ny = dy / dist;
+
+    ball.x += nx * (minDist - dist);
+    ball.y += ny * (minDist - dist);
+
+    // Compute exact surface velocity of the rotating flipper blade at contact point.
+    const double rx = cx - flipper.pivot.x();
+    const double ry = cy - flipper.pivot.y();
+    const double surfVx = -flipper.angularVelocity * ry;
+    const double surfVy = flipper.angularVelocity * rx;
+
+    const double relVx = ball.vx - surfVx;
+    const double relVy = ball.vy - surfVy;
+    const double relVn = relVx * nx + relVy * ny;
+
+    if (relVn < 0.0) {
+        // Higher restitution when actively swinging upward; softer dead-bounce when resting for cradling.
+        const bool swingingUp = (flipper.id == 0 && flipper.angularVelocity < -1.0) ||
+                                (flipper.id != 0 && flipper.angularVelocity > 1.0);
+        const double restitution = swingingUp ? 0.58 : 0.34;
+        const double impulse = -(1.0 + restitution) * relVn;
+        ball.vx += impulse * nx;
+        ball.vy += impulse * ny;
+
+        if (swingingUp) {
+            // Extra tip-leverage kick mimics real solenoid coil snap along the blade.
+            const double leverage = 0.45 + 0.75 * t;
+            ball.vx += surfVx * 0.38 * leverage;
+            ball.vy += surfVy * 0.38 * leverage;
+            emitSparks(cx, cy, 8, 220.0, true);
+            events.append({PhysicsEventType::FlipperHit, flipper.id, cx, cy, std::hypot(ball.vx, ball.vy)});
+        }
+    }
+}
+
+void PinballPhysics::resolveBallCollisions() {
+    for (int i = 0; i < m_balls.size(); ++i) {
+        if (m_balls[i].onRamp || m_balls[i].lockedInSaucer)
+            continue;
+        for (int j = i + 1; j < m_balls.size(); ++j) {
+            if (m_balls[j].onRamp || m_balls[j].lockedInSaucer)
+                continue;
+            const double dx = m_balls[j].x - m_balls[i].x;
+            const double dy = m_balls[j].y - m_balls[i].y;
+            const double minDist = m_balls[i].radius + m_balls[j].radius;
+            const double distSq = dx * dx + dy * dy;
+            if (distSq >= minDist * minDist || distSq < 1e-9)
+                continue;
+
+            const double dist = std::sqrt(distSq);
+            const double nx = dx / dist;
+            const double ny = dy / dist;
+            const double overlap = 0.5 * (minDist - dist);
+            m_balls[i].x -= nx * overlap;
+            m_balls[i].y -= ny * overlap;
+            m_balls[j].x += nx * overlap;
+            m_balls[j].y += ny * overlap;
+
+            const double rvx = m_balls[j].vx - m_balls[i].vx;
+            const double rvy = m_balls[j].vy - m_balls[i].vy;
+            const double vn = rvx * nx + rvy * ny;
+            if (vn < 0.0) {
+                const double jImpulse = -0.94 * vn;
+                m_balls[i].vx -= jImpulse * nx;
+                m_balls[i].vy -= jImpulse * ny;
+                m_balls[j].vx += jImpulse * nx;
+                m_balls[j].vy += jImpulse * ny;
+                emitSparks(0.5 * (m_balls[i].x + m_balls[j].x), 0.5 * (m_balls[i].y + m_balls[j].y), 6, 180.0, false);
+            }
+        }
+    }
+}
+
+void PinballPhysics::stepBallPhysics(PinballBall &ball, double dt, QVector<PhysicsEvent> &events) {
+    // 1. Guided Cybertruck Steel Ramp animation (elevated above playfield obstacles).
+    if (ball.onRamp) {
+        ball.rampProgress += dt * 1.15;
+        const QPointF p = samplePolyline(m_rampPath, ball.rampProgress);
+        ball.vx = (p.x() - ball.x) / std::max(dt, 1e-5);
+        ball.vy = (p.y() - ball.y) / std::max(dt, 1e-5);
+        ball.x = p.x();
+        ball.y = p.y();
+        if (ball.rampProgress >= 1.0) {
+            ball.onRamp = false;
+            ball.rampProgress = 0.0;
+            ball.x = 72.0;
+            ball.y = 716.0;
+            ball.vx = 0.0;
+            ball.vy = 320.0;
+            emitSparks(ball.x, ball.y, 12, 220.0, true);
+        }
+        return;
+    }
+
+    // 2. Clock Tower Saucer hold & kickout.
+    if (ball.lockedInSaucer) {
+        ball.x += (m_saucerCenter.x() - ball.x) * std::min(1.0, dt * 18.0);
+        ball.y += (m_saucerCenter.y() - ball.y) * std::min(1.0, dt * 18.0);
+        ball.vx = 0.0;
+        ball.vy = 0.0;
+        ball.saucerTimer -= dt;
+        if (ball.saucerTimer <= 0.0) {
+            ball.lockedInSaucer = false;
+            ball.vx = 255.0 + (randUnit() - 0.5) * 70.0;
+            ball.vy = 415.0 + randUnit() * 65.0;
+            m_saucerCooldown = 1.1;
+            emitSparks(m_saucerCenter.x(), m_saucerCenter.y(), 16, 300.0, true);
+        }
+        return;
+    }
+
+    // 3. Standard gravity + gentle air drag.
+    ball.vy += Gravity * dt;
+    const double drag = std::pow(0.996, dt * 60.0);
+    ball.vx *= drag;
+    ball.vy *= drag;
+
+    // Clamp max velocity so the simulation stays realistic and stable.
+    const double speed = std::hypot(ball.vx, ball.vy);
+    if (speed > MaxBallSpeed) {
+        const double scale = MaxBallSpeed / speed;
+        ball.vx *= scale;
+        ball.vy *= scale;
+    }
+
+    ball.x += ball.vx * dt;
+    ball.y += ball.vy * dt;
+
+    // 4. Plunger lane floor & launch state tracking.
+    if (ball.x > TableMetrics::PlungerDividerX) {
+        const double plungerTopY = TableMetrics::PlungerRestY + m_plungerPull * TableMetrics::PlungerMaxPull;
+        if (ball.y + ball.radius > plungerTopY) {
+            ball.y = plungerTopY - ball.radius;
+            if (ball.vy > 0.0)
+                ball.vy = -ball.vy * 0.25;
+        }
+    } else if (ball.inPlungerLane) {
+        ball.inPlungerLane = false;
+        events.append({PhysicsEventType::BallLaunched, ball.id, ball.x, ball.y, std::hypot(ball.vx, ball.vy)});
+    }
+
+    // 5. Static walls & slingshots.
+    for (const auto &wall : m_walls)
+        resolveWallCollision(ball, wall, events);
+
+    // 6. Flippers (bottom-left, bottom-right, extra upper-right).
+    for (const auto &flipper : m_flippers)
+        resolveFlipperCollision(ball, flipper, events);
+
+    // 7. Tesla Coil Pop Bumpers.
+    for (auto &bumper : m_bumpers) {
+        const double dx = ball.x - bumper.center.x();
+        const double dy = ball.y - bumper.center.y();
+        const double minDist = ball.radius + bumper.radius;
+        const double distSq = dx * dx + dy * dy;
+        if (distSq < minDist * minDist && distSq > 1e-9) {
+            const double dist = std::sqrt(distSq);
+            const double nx = dx / dist;
+            const double ny = dy / dist;
+            ball.x = bumper.center.x() + nx * minDist;
+            ball.y = bumper.center.y() + ny * minDist;
+            const double outSpeed = std::max(bumper.kickSpeed, std::hypot(ball.vx, ball.vy) * 1.06);
+            ball.vx = nx * outSpeed;
+            ball.vy = ny * outSpeed;
+            bumper.flash = 1.0;
+            emitSparks(bumper.center.x() + nx * bumper.radius, bumper.center.y() + ny * bumper.radius, 12, 300.0, true);
+            events.append({PhysicsEventType::BumperHit, bumper.id, bumper.center.x(), bumper.center.y(), outSpeed});
+        }
+    }
+
+    // 8. Flux Drop Targets ("1", "9", "5").
+    for (auto &target : m_dropTargets) {
+        if (target.dropped)
+            continue;
+        const double abx = target.b.x() - target.a.x();
+        const double aby = target.b.y() - target.a.y();
+        const double lenSq = abx * abx + aby * aby;
+        const double t = qBound(0.0, ((ball.x - target.a.x()) * abx + (ball.y - target.a.y()) * aby) / lenSq, 1.0);
+        const double cx = target.a.x() + abx * t;
+        const double cy = target.a.y() + aby * t;
+        const double dx = ball.x - cx;
+        const double dy = ball.y - cy;
+        const double minDist = ball.radius + 5.0;
+        const double distSq = dx * dx + dy * dy;
+        if (distSq < minDist * minDist && distSq > 1e-9) {
+            const double dist = std::sqrt(distSq);
+            const double nx = dx / dist;
+            const double ny = dy / dist;
+            ball.x += nx * (minDist - dist);
+            ball.y += ny * (minDist - dist);
+            const double vn = ball.vx * nx + ball.vy * ny;
+            if (vn < 0.0) {
+                ball.vx -= 1.65 * vn * nx;
+                ball.vy -= 1.65 * vn * ny;
+            }
+            target.dropped = true;
+            target.flash = 1.0;
+            emitSparks(cx, cy, 10, 260.0, true);
+            events.append({PhysicsEventType::DropTargetHit, target.id, cx, cy, std::hypot(ball.vx, ball.vy)});
+
+            const bool allDropped = std::all_of(m_dropTargets.begin(), m_dropTargets.end(),
+                                                [](const DropTarget &d) { return d.dropped; });
+            if (allDropped) {
+                m_dropBankResetTimer = 1.6;
+                m_kickbackLit = true;
+                events.append({PhysicsEventType::DropBankCleared, -1, cx, cy, 0.0});
+            }
+        }
+    }
+
+    // 9. Right Standup Targets (Bully targets).
+    for (auto &target : m_standupTargets) {
+        const double abx = target.b.x() - target.a.x();
+        const double aby = target.b.y() - target.a.y();
+        const double lenSq = abx * abx + aby * aby;
+        const double t = qBound(0.0, ((ball.x - target.a.x()) * abx + (ball.y - target.a.y()) * aby) / lenSq, 1.0);
+        const double cx = target.a.x() + abx * t;
+        const double cy = target.a.y() + aby * t;
+        const double dx = ball.x - cx;
+        const double dy = ball.y - cy;
+        const double minDist = ball.radius + 5.0;
+        const double distSq = dx * dx + dy * dy;
+        if (distSq < minDist * minDist && distSq > 1e-9) {
+            const double dist = std::sqrt(distSq);
+            const double nx = dx / dist;
+            const double ny = dy / dist;
+            ball.x += nx * (minDist - dist);
+            ball.y += ny * (minDist - dist);
+            const double vn = ball.vx * nx + ball.vy * ny;
+            if (vn < 0.0) {
+                ball.vx -= 1.75 * vn * nx;
+                ball.vy -= 1.75 * vn * ny;
+            }
+            if (target.cooldown <= 0.0) {
+                target.cooldown = 0.22;
+                target.flash = 1.0;
+                emitSparks(cx, cy, 8, 230.0, true);
+                events.append({PhysicsEventType::StandupTargetHit, target.id, cx, cy, std::hypot(ball.vx, ball.vy)});
+            }
+        }
+    }
+
+    // 10. Top F-L-X Rollover sensors.
+    for (auto &lane : m_rollovers) {
+        if (lane.cooldown > 0.0)
+            continue;
+        const double dist = std::hypot(ball.x - lane.center.x(), ball.y - lane.center.y());
+        if (dist < lane.radius) {
+            lane.lit = true;
+            lane.flash = 1.0;
+            lane.cooldown = 0.45;
+            events.append({PhysicsEventType::RolloverHit, lane.id, lane.center.x(), lane.center.y(),
+                           std::hypot(ball.vx, ball.vy)});
+        }
+    }
+
+    // 11. Left Orbit 88 MPH Speed Trap sensor.
+    if (m_orbitCooldown <= 0.0 && ball.x < 72.0 && ball.y > 168.0 && ball.y < 238.0 &&
+        std::hypot(ball.vx, ball.vy) > 220.0) {
+        m_orbitCooldown = 0.85;
+        emitSparks(ball.x, ball.y, 10, 240.0, true);
+        events.append({PhysicsEventType::LeftOrbitPass, 0, ball.x, ball.y, std::hypot(ball.vx, ball.vy)});
+    }
+
+    // 12. Cybertruck Steel Ramp entrance (sweet spot for the upper-right flipper cross-shot!).
+    if (ball.x > 46.0 && ball.x < 108.0 && ball.y > 348.0 && ball.y < 410.0 && ball.vx < -145.0) {
+        ball.onRamp = true;
+        ball.rampProgress = 0.0;
+        m_rampGlow = 1.0;
+        emitSparks(ball.x, ball.y, 18, 340.0, true);
+        events.append({PhysicsEventType::CybertruckRampShot, 0, ball.x, ball.y, std::hypot(ball.vx, ball.vy)});
+        return;
+    }
+
+    // 13. Clock Tower Saucer / Lock Hole.
+    if (m_saucerCooldown <= 0.0) {
+        const double dist = std::hypot(ball.x - m_saucerCenter.x(), ball.y - m_saucerCenter.y());
+        if (dist < m_saucerRadius && std::hypot(ball.vx, ball.vy) < 920.0) {
+            ball.lockedInSaucer = true;
+            ball.saucerTimer = 0.65;
+            m_saucerGlow = 1.0;
+            emitSparks(m_saucerCenter.x(), m_saucerCenter.y(), 16, 280.0, true);
+            events.append({PhysicsEventType::ClockTowerSaucer, 0, m_saucerCenter.x(), m_saucerCenter.y(),
+                           std::hypot(ball.vx, ball.vy)});
+            return;
+        }
+    }
+
+    // 14. Left Outlane Flux Kickback!
+    if (m_kickbackLit && ball.x < 52.0 && ball.y > 768.0 && ball.y < 824.0 && ball.vy > 0.0) {
+        ball.vy = -1020.0;
+        ball.vx = 45.0;
+        m_kickbackLit = false;
+        m_kickbackFlash = 1.0;
+        emitSparks(36.0, 795.0, 18, 360.0, true);
+        events.append({PhysicsEventType::KickbackSaved, 0, 36.0, 795.0, 1020.0});
+    }
+}
+
+QVector<PhysicsEvent> PinballPhysics::step(double dt) {
+    QVector<PhysicsEvent> events;
+    const double clampedDt = qBound(0.0, dt, 0.033);
+    if (clampedDt <= 0.0)
+        return events;
+
+    // Spring plunger compression while Space is held.
+    if (m_plungerHeld)
+        m_plungerPull = std::min(1.0, m_plungerPull + clampedDt * 1.15);
+
+    // Decay visual flashes, cooldowns, and cabinet nudge shake.
+    const double flashDecay = clampedDt * 3.8;
+    for (auto &b : m_bumpers)
+        b.flash = std::max(0.0, b.flash - flashDecay);
+    for (auto &d : m_dropTargets)
+        d.flash = std::max(0.0, d.flash - flashDecay);
+    for (auto &s : m_standupTargets) {
+        s.flash = std::max(0.0, s.flash - flashDecay);
+        s.cooldown = std::max(0.0, s.cooldown - clampedDt);
+    }
+    for (auto &r : m_rollovers) {
+        r.flash = std::max(0.0, r.flash - flashDecay);
+        r.cooldown = std::max(0.0, r.cooldown - clampedDt);
+    }
+    m_saucerCooldown = std::max(0.0, m_saucerCooldown - clampedDt);
+    m_saucerGlow = std::max(0.0, m_saucerGlow - clampedDt * 1.6);
+    m_rampGlow = std::max(0.0, m_rampGlow - clampedDt * 1.4);
+    m_orbitCooldown = std::max(0.0, m_orbitCooldown - clampedDt);
+    m_kickbackFlash = std::max(0.0, m_kickbackFlash - clampedDt * 2.2);
+    m_slingFlash[0] = std::max(0.0, m_slingFlash[0] - flashDecay);
+    m_slingFlash[1] = std::max(0.0, m_slingFlash[1] - flashDecay);
+
+    const double shakeDecay = std::pow(0.002, clampedDt);
+    m_shakeX *= shakeDecay;
+    m_shakeY *= shakeDecay;
+
+    if (m_dropBankResetTimer > 0.0) {
+        m_dropBankResetTimer -= clampedDt;
+        if (m_dropBankResetTimer <= 0.0) {
+            for (auto &d : m_dropTargets) {
+                d.dropped = false;
+                d.flash = 0.7;
+            }
+        }
+    }
+
+    // Sub-stepped physics loop prevents ball tunneling at high speeds.
+    const double subDt = clampedDt / SubSteps;
+    for (int stepIdx = 0; stepIdx < SubSteps; ++stepIdx) {
+        stepFlippers(subDt);
+        for (auto &ball : m_balls)
+            stepBallPhysics(ball, subDt, events);
+        resolveBallCollisions();
+    }
+
+    // Update trails, anti-stuck ball search, and drain detection.
+    for (int i = m_balls.size() - 1; i >= 0; --i) {
+        auto &ball = m_balls[i];
+        ball.trail.prepend({ball.x, ball.y});
+        if (ball.trail.size() > 14)
+            ball.trail.removeLast();
+
+        // Anti-stuck ball search (never triggers in plunger lane or when cradling on a raised flipper).
+        const bool heldOnFlipper = (m_leftPressed || m_rightPressed) && ball.y > 820.0;
+        if (!ball.inPlungerLane && !ball.onRamp && !ball.lockedInSaucer && !heldOnFlipper &&
+            std::hypot(ball.vx, ball.vy) < 18.0) {
+            ball.stuckTimer += clampedDt;
+            if (ball.stuckTimer > 3.2) {
+                ball.vx += (ball.x < 252.0 ? 180.0 : -180.0);
+                ball.vy -= 260.0;
+                ball.stuckTimer = 0.0;
+            }
+        } else {
+            ball.stuckTimer = 0.0;
+        }
+
+        if (!ball.inPlungerLane && !ball.onRamp && ball.y > TableMetrics::DrainY) {
+            events.append({PhysicsEventType::BallDrained, ball.id, ball.x, ball.y, 0.0});
+            m_balls.removeAt(i);
+        }
+    }
+
+    // Advance spark particles.
+    for (int i = m_sparks.size() - 1; i >= 0; --i) {
+        auto &p = m_sparks[i];
+        p.x += p.vx * clampedDt;
+        p.y += p.vy * clampedDt;
+        p.vy += 280.0 * clampedDt;
+        p.life -= clampedDt;
+        if (p.life <= 0.0)
+            m_sparks.removeAt(i);
+    }
+
+    return events;
+}

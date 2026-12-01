@@ -1,0 +1,323 @@
+#include <QDir>
+#include <QFile>
+#include <QTemporaryDir>
+#include <QtTest>
+#include <cmath>
+#include <cstdint>
+
+#include "audio.h"
+#include "backend.h"
+#include "highscores.h"
+#include "physics.h"
+#include "theme.h"
+#include "translator.h"
+
+class ToTheFutureTests : public QObject {
+    Q_OBJECT
+
+private slots:
+    void physicsPlungerLaunchesBallIntoPlayfield() {
+        PinballPhysics phys;
+        phys.spawnBallInPlunger();
+        QVERIFY(phys.hasBallInPlunger());
+
+        phys.setPlungerHeld(true);
+        for (int i = 0; i < 45; ++i)
+            phys.step(1.0 / 60.0);
+        QVERIFY(phys.plungerPull() > 0.7);
+
+        phys.setPlungerHeld(false);
+        bool exitedPlunger = false;
+        for (int i = 0; i < 120; ++i) {
+            const auto events = phys.step(1.0 / 60.0);
+            for (const auto &ev : events)
+                if (ev.type == PhysicsEventType::BallLaunched)
+                    exitedPlunger = true;
+        }
+        QVERIFY(exitedPlunger);
+        QVERIFY(!phys.hasBallInPlunger());
+    }
+
+    void physicsFlippersAndUpperFlipperKickBall() {
+        PinballPhysics phys;
+        // Verify we have bottom-left, bottom-right, and upper-right flippers.
+        QCOMPARE(phys.flippers().size(), 3);
+
+        // Place a ball resting just above the upper-right flipper blade.
+        PinballBall ball;
+        ball.id = 1;
+        ball.x = 418.0;
+        ball.y = 472.0;
+        ball.vx = 0.0;
+        ball.vy = 20.0;
+        ball.inPlungerLane = false;
+        phys.mutableBalls().append(ball);
+
+        phys.setRightFlipper(true);
+        bool flipperHit = false;
+        double peakUpwardVy = 0.0;
+        double peakLeftVx = 0.0;
+        for (int i = 0; i < 6; ++i) {
+            for (const auto &ev : phys.step(1.0 / 60.0))
+                if (ev.type == PhysicsEventType::FlipperHit && ev.elementId == 2)
+                    flipperHit = true;
+            if (!phys.balls().isEmpty()) {
+                peakUpwardVy = std::min(peakUpwardVy, phys.balls().first().vy);
+                peakLeftVx = std::min(peakLeftVx, phys.balls().first().vx);
+            }
+        }
+
+        QVERIFY(flipperHit);
+        // Upper-right flipper should kick the ball strongly leftward/upward toward the Cybertruck ramp.
+        QVERIFY(peakUpwardVy < -250.0);
+        QVERIFY(peakLeftVx < -150.0);
+    }
+
+    void physicsAnalogTriggerAndStickPlunger() {
+        PinballPhysics phys;
+        // Half-squeeze left trigger moves bottom-left flipper partway (for soft catches).
+        const double restAngle = phys.flippers()[0].restAngle;
+        const double activeAngle = phys.flippers()[0].activeAngle;
+        phys.setLeftFlipperAnalog(0.5);
+        for (int i = 0; i < 12; ++i)
+            phys.step(1.0 / 60.0);
+        const double midExpected = 0.5 * (restAngle + activeAngle);
+        QVERIFY(std::abs(phys.flippers()[0].angle - midExpected) < 0.08);
+
+        // Right stick pulled down compresses plunger proportionally and launches on release.
+        phys.spawnBallInPlunger();
+        phys.setPlungerAnalog(0.85);
+        QVERIFY(std::abs(phys.plungerPull() - 0.85) < 0.01);
+        QVERIFY(phys.releasePlunger(0.85));
+        QVERIFY(phys.balls().first().vy < -1200.0);
+    }
+
+    void physicsBumperAndBallCollision() {
+        PinballPhysics phys;
+        const QPointF bCenter = phys.bumpers().first().center;
+
+        PinballBall b1;
+        b1.id = 1;
+        b1.x = bCenter.x();
+        b1.y = bCenter.y() + 36.0;
+        b1.vy = -220.0;
+        b1.inPlungerLane = false;
+        phys.mutableBalls().append(b1);
+
+        bool bumperHit = false;
+        for (int i = 0; i < 10; ++i) {
+            for (const auto &ev : phys.step(1.0 / 60.0))
+                if (ev.type == PhysicsEventType::BumperHit)
+                    bumperHit = true;
+        }
+        QVERIFY(bumperHit);
+        QVERIFY(phys.balls().first().vy > 300.0);
+
+        // Test elastic ball-to-ball collision for multiball.
+        phys.clearBalls();
+        PinballBall left;
+        left.id = 2;
+        left.x = 220.0;
+        left.y = 520.0;
+        left.vx = 300.0;
+        left.inPlungerLane = false;
+
+        PinballBall right;
+        right.id = 3;
+        right.x = 248.0;
+        right.y = 520.0;
+        right.vx = -300.0;
+        right.inPlungerLane = false;
+
+        phys.mutableBalls().append(left);
+        phys.mutableBalls().append(right);
+        for (int i = 0; i < 6; ++i)
+            phys.step(1.0 / 60.0);
+        QVERIFY(phys.balls()[0].vx < 0.0);
+        QVERIFY(phys.balls()[1].vx > 0.0);
+    }
+
+    void storyProgressionCompletesAllFiveChaptersAndLoops() {
+        QTemporaryDir dir;
+        Backend backend(dir.filePath("scores.json"), dir.path(), false);
+        backend.startGame();
+        QCOMPARE(backend.storyChapter(), 1);
+        QCOMPARE(backend.storyLoop(), 1);
+
+        // Chapter 1: 3 Cybertruck ramp/orbit shots -> Chapter 2 (1955 Town Square).
+        for (int i = 0; i < 3; ++i)
+            backend.handlePhysicsEvent({PhysicsEventType::CybertruckRampShot, 0, 90, 378, 500});
+        QCOMPARE(backend.storyChapter(), 2);
+        QVERIFY(backend.score() >= 100000);
+
+        // Chapter 2: 3 Flux drop targets + 8 Tesla bumpers -> Chapter 3 (Hover Chase) & 2x table.
+        for (int i = 0; i < 3; ++i)
+            backend.handlePhysicsEvent({PhysicsEventType::DropTargetHit, i, 40, 500, 400});
+        for (int i = 0; i < 8; ++i)
+            backend.handlePhysicsEvent({PhysicsEventType::BumperHit, i % 3, 280, 260, 650});
+        QCOMPARE(backend.storyChapter(), 3);
+        QCOMPARE(backend.playfieldMultiplier(), 2);
+
+        // Chapter 3: 4 Bully targets/orbits -> Chapter 4 (High School Dance) + Extra Ball.
+        const int prevExtra = backend.extraBalls();
+        for (int i = 0; i < 4; ++i)
+            backend.handlePhysicsEvent({PhysicsEventType::StandupTargetHit, i % 2, 476, 560, 400});
+        QCOMPARE(backend.storyChapter(), 4);
+        QVERIFY(backend.extraBalls() > prevExtra);
+
+        // Chapter 4: 3 Upper-flipper Cybertruck ramp shots -> Chapter 5 (Clock Tower 1.21 GW).
+        for (int i = 0; i < 3; ++i)
+            backend.handlePhysicsEvent({PhysicsEventType::CybertruckRampShot, 0, 90, 378, 600});
+        QCOMPARE(backend.storyChapter(), 5);
+        QVERIFY(!backend.multiballActive());
+
+        // Chapter 5: Clock Tower Saucer unleashes 3-Ball Multiball, 3 Jackpots return to present -> Loop 2!
+        backend.handlePhysicsEvent({PhysicsEventType::ClockTowerSaucer, 0, 114, 246, 300});
+        QVERIFY(backend.multiballActive());
+        for (int i = 0; i < 3; ++i)
+            backend.handlePhysicsEvent({PhysicsEventType::CybertruckRampShot, 0, 90, 378, 650});
+        QCOMPARE(backend.storyLoop(), 2);
+        QCOMPARE(backend.storyChapter(), 1);
+        QVERIFY(backend.score() > 2500000);
+    }
+
+    void nudgeAndTiltLocksFlippers() {
+        QTemporaryDir dir;
+        Backend backend(dir.filePath("scores.json"), dir.path(), false);
+        backend.startGame();
+
+        backend.nudgeLeft();
+        QCOMPARE(backend.tiltWarnings(), 1);
+        QVERIFY(!backend.tilted());
+
+        for (int i = 0; i < 8; ++i)
+            backend.stepSimulation(0.04);
+        backend.nudgeRight();
+        QCOMPARE(backend.tiltWarnings(), 2);
+        QVERIFY(!backend.tilted());
+
+        for (int i = 0; i < 8; ++i)
+            backend.stepSimulation(0.04);
+        backend.nudgeLeft();
+        QVERIFY(backend.tilted());
+    }
+
+    void highScoreStorePersistsAtomically() {
+        QTemporaryDir dir;
+        const QString path = dir.filePath("highscores.json");
+
+        {
+            HighScoreStore store(path);
+            QVERIFY(store.qualifies(2500000));
+            const int rank = store.record("l3o", 2500000, 2, 5, "2026-12-01");
+            QCOMPARE(rank, 0);
+        }
+
+        HighScoreStore reloaded(path);
+        QCOMPARE(reloaded.topScore(), 2500000LL);
+        QCOMPARE(reloaded.entries().first().initials, QString("L3O"));
+        QCOMPARE(reloaded.entries().first().loop, 2);
+    }
+
+    void audioEngineSynthesizesElectroJazzAndSfx() {
+        QTemporaryDir dir;
+        AudioEngine audio(dir.path(), false);
+        audio.setMusicMode(MusicMode::Playing);
+        audio.playSfx(SoundEffect::Bumper, 0.9f);
+
+        QVector<int16_t> buf(4096 * 2, 0);
+        audio.renderFrames(buf.data(), 4096);
+        double energy = 0.0;
+        for (int16_t s : buf)
+            energy += std::abs(static_cast<double>(s));
+        QVERIFY(energy > 100000.0);
+
+        audio.setMusicMode(MusicMode::Multiball);
+        audio.renderFrames(buf.data(), 4096);
+        double mbEnergy = 0.0;
+        for (int16_t s : buf)
+            mbEnergy += std::abs(static_cast<double>(s));
+        QVERIFY(mbEnergy > 100000.0);
+    }
+
+    void themeFallsBack() {
+        QTemporaryDir dir;
+        Theme theme(dir.path());
+        QCOMPARE(theme.accent(), QString("#FFD60A"));
+        QCOMPARE(theme.accentForeground(), QString("black"));
+    }
+
+    void themeReadsAccent() {
+        QTemporaryDir dir;
+        QDir(dir.path()).mkpath("theme");
+        QFile colors(dir.path() + "/theme/colors.toml");
+        QVERIFY(colors.open(QIODevice::WriteOnly));
+        colors.write("accent = \"#112233\"\n");
+        colors.close();
+
+        Theme theme(dir.path());
+        QCOMPARE(theme.accent(), QString("#112233"));
+        QCOMPARE(theme.accentForeground(), QString("white"));
+    }
+
+    void themeFollowsHyprlandRounding() {
+        QTemporaryDir dir;
+        const QString response = dir.filePath("response.json"), command = dir.filePath("hyprctl");
+        auto writeFile = [](const QString &path, const QByteArray &data) {
+            QFile file(path);
+            return file.open(QIODevice::WriteOnly) && file.write(data) == data.size();
+        };
+        QVERIFY(writeFile(command, "#!/bin/sh\ncat '" + response.toUtf8() + "'\n"));
+        QVERIFY(QFile::setPermissions(command, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner));
+        QVERIFY(writeFile(response, "{\"int\":0}"));
+
+        Theme theme(dir.path(), nullptr, command);
+        QCOMPARE(theme.radius(), 0);
+        QVERIFY(writeFile(response, "{\"int\":6}"));
+        QTRY_COMPARE(theme.radius(), 6);
+    }
+
+    void translatorFallsBackToEnglish() {
+        QTemporaryDir dir;
+        Translator translator(dir.path() + "/language", dir.path());
+        QCOMPARE(translator.language(), QString("en"));
+        QVERIFY(translator.translate("Main", "To the Future").isNull());
+    }
+
+    void translatorFollowsTheLanguageFile() {
+        QTemporaryDir dir;
+        write(dir.path() + "/language", "pt-BR\n");
+        write(dir.path() + "/pt.json", R"({"Save": "Guardar", "Open": "Abrir"})");
+        write(dir.path() + "/pt-BR.json", R"({"Save": "Salvar"})");
+
+        Translator translator(dir.path() + "/language", dir.path());
+        QCOMPARE(translator.language(), QString("pt-BR"));
+        QCOMPARE(translator.translate("Main", "Save"), QString("Salvar"));
+        QCOMPARE(translator.translate("Main", "Open"), QString("Abrir"));
+        QVERIFY(translator.translate("Main", "Quit").isNull());
+    }
+
+    void translatorPicksPluralForms() {
+        QTemporaryDir dir;
+        write(dir.path() + "/language", "ru\n");
+        write(dir.path() + "/en.json", R"({"%n balls": {"one": "%n ball", "other": "%n balls"}})");
+        write(dir.path() + "/ru.json", R"({"%n balls": {"one": "%n шар", "few": "%n шара", "many": "%n шаров", "other": "%n шара"}})");
+
+        Translator translator(dir.path() + "/language", dir.path());
+        QCOMPARE(translator.translate("Main", "%n balls", nullptr, 21), QString("%n шар"));
+        QCOMPARE(translator.translate("Main", "%n balls", nullptr, 22), QString("%n шара"));
+        QCOMPARE(translator.translate("Main", "%n balls", nullptr, 25), QString("%n шаров"));
+        QCOMPARE(Translator::pluralCategory("ar", 11), QString("many"));
+        QCOMPARE(Translator::pluralCategory("ja", 1), QString("other"));
+    }
+
+private:
+    static void write(const QString &path, const QByteArray &contents) {
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write(contents);
+    }
+};
+
+QTEST_MAIN(ToTheFutureTests)
+#include "tothefuture_tests.moc"

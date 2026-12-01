@@ -1,0 +1,48 @@
+#pragma once
+
+#include <QColor>
+#include <QQuickPaintedItem>
+
+class Backend;
+
+// Renders the portrait Omarchy cyber-arcade pinball playfield with live accent
+// lighting, stainless-steel Cybertruck & Flux Y-Core artwork, ramps, flippers,
+// spring plunger, chrome balls, and electric spark effects.
+class PlayfieldItem : public QQuickPaintedItem {
+    Q_OBJECT
+    Q_PROPERTY(QObject *gameBackend READ backendObject WRITE setBackendObject NOTIFY backendChanged)
+    Q_PROPERTY(QColor accent READ accent WRITE setAccent NOTIFY accentChanged)
+    Q_PROPERTY(int cornerRadius READ cornerRadius WRITE setCornerRadius NOTIFY cornerRadiusChanged)
+
+public:
+    explicit PlayfieldItem(QQuickItem *parent = nullptr);
+
+    QObject *backendObject() const;
+    void setBackendObject(QObject *obj);
+
+    QColor accent() const { return m_accent; }
+    void setAccent(const QColor &color);
+
+    int cornerRadius() const { return m_cornerRadius; }
+    void setCornerRadius(int radius);
+
+    void paint(QPainter *painter) override;
+
+signals:
+    void backendChanged();
+    void accentChanged();
+    void cornerRadiusChanged();
+
+private:
+    void drawBackgroundArt(QPainter *p, const QColor &accent, const QColor &cyan) const;
+    void drawCybertruckArt(QPainter *p, const QColor &accent, const QColor &cyan, int speedMph) const;
+    void drawFluxCore(QPainter *p, const QColor &accent, const QColor &cyan) const;
+    void drawRamp(QPainter *p, const QColor &accent, const QColor &cyan) const;
+    void drawFlipper(QPainter *p, const struct Flipper &f, const QColor &accent) const;
+    void drawBall(QPainter *p, const struct PinballBall &b, const QColor &accent) const;
+    void drawLightningOverlay(QPainter *p, const QColor &accent, const QColor &cyan) const;
+
+    Backend *m_backend = nullptr;
+    QColor m_accent{"#FFD60A"};
+    int m_cornerRadius = 0;
+};

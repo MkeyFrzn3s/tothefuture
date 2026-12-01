@@ -1,0 +1,17 @@
+[Desktop Entry]
+Type=Application
+Name=To the Future
+Name[da]=Til Fremtiden
+Name[de]=In die Zukunft
+Name[es]=Al Futuro
+Name[fr]=Vers le Futur
+Comment=Vertical Cybertruck pinball game for Omarchy
+Comment[da]=Vertikalt Cybertruck-pinballspil til Omarchy
+Comment[de]=Vertikales Cybertruck-Flipperspiel für Omarchy
+Comment[es]=Juego vertical de pinball Cybertruck para Omarchy
+Comment[fr]=Jeu de flipper vertical Cybertruck pour Omarchy
+Exec=tothefuture
+Icon=tothefuture
+Terminal=false
+Categories=Game;ArcadeGame;
+StartupWMClass=tothefuture

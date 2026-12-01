@@ -1,0 +1,236 @@
+#pragma once
+
+#include <QPointF>
+#include <QString>
+#include <QVector>
+
+// Logical portrait playfield dimensions (scales cleanly to fill rotated 9:16 monitors).
+struct TableMetrics {
+    static constexpr double Width = 540.0;
+    static constexpr double Height = 1000.0;
+    static constexpr double BallRadius = 11.5;
+    static constexpr double PlungerDividerX = 486.0;
+    static constexpr double PlungerCenterX = 505.0;
+    static constexpr double PlungerRestY = 932.0;
+    static constexpr double PlungerMaxPull = 50.0;
+    static constexpr double DrainY = 982.0;
+};
+
+struct PinballBall {
+    int id = 0;
+    double x = 0.0;
+    double y = 0.0;
+    double vx = 0.0;
+    double vy = 0.0;
+    double radius = TableMetrics::BallRadius;
+    bool inPlungerLane = true;
+    bool onRamp = false;
+    double rampProgress = 0.0;
+    bool lockedInSaucer = false;
+    double saucerTimer = 0.0;
+    double stuckTimer = 0.0;
+    QVector<QPointF> trail;
+};
+
+struct WallSegment {
+    QPointF a;
+    QPointF b;
+    double restitution = 0.55;
+    bool isSlingshot = false;
+    int slingshotId = -1;
+    bool oneWay = false;
+    // Outward normal for one-way gates: balls moving along this normal pass freely.
+    QPointF passNormal{};
+
+    WallSegment() = default;
+    WallSegment(QPointF p0, QPointF p1, double rest = 0.55, bool sling = false, int slingId = -1)
+        : a(p0), b(p1), restitution(rest), isSlingshot(sling), slingshotId(slingId) {}
+};
+
+struct Flipper {
+    int id = 0; // 0 = bottom-left, 1 = bottom-right, 2 = upper-right
+    QPointF pivot;
+    double length = 78.0;
+    double baseRadius = 10.0;
+    double tipRadius = 7.5;
+    double restAngle = 0.0;    // radians
+    double activeAngle = 0.0;  // radians
+    double angle = 0.0;        // current radians
+    double angularVelocity = 0.0;
+    bool pressed = false;
+
+    QPointF tip() const;
+};
+
+struct PopBumper {
+    int id = 0;
+    QPointF center;
+    double radius = 27.0;
+    double kickSpeed = 660.0;
+    double flash = 0.0;
+};
+
+struct DropTarget {
+    int id = 0;
+    QString label;
+    QPointF a;
+    QPointF b;
+    bool dropped = false;
+    double flash = 0.0;
+};
+
+struct StandupTarget {
+    int id = 0;
+    QString label;
+    QPointF a;
+    QPointF b;
+    double flash = 0.0;
+    double cooldown = 0.0;
+};
+
+struct RolloverLane {
+    int id = 0;
+    QString label;
+    QPointF center;
+    double radius = 17.0;
+    bool lit = false;
+    double flash = 0.0;
+    double cooldown = 0.0;
+};
+
+struct SparkParticle {
+    double x = 0.0;
+    double y = 0.0;
+    double vx = 0.0;
+    double vy = 0.0;
+    double life = 0.0;
+    double maxLife = 0.35;
+    bool accentColor = true;
+};
+
+enum class PhysicsEventType {
+    BumperHit,
+    SlingshotHit,
+    RolloverHit,
+    DropTargetHit,
+    DropBankCleared,
+    StandupTargetHit,
+    LeftOrbitPass,
+    CybertruckRampShot,
+    ClockTowerSaucer,
+    KickbackSaved,
+    WallHit,
+    FlipperHit,
+    BallLaunched,
+    BallDrained
+};
+
+struct PhysicsEvent {
+    PhysicsEventType type;
+    int elementId = -1;
+    double x = 0.0;
+    double y = 0.0;
+    double speed = 0.0;
+};
+
+// Sub-stepped 2D pinball physics simulation (480 Hz effective collision rate).
+class PinballPhysics {
+public:
+    PinballPhysics();
+
+    void resetTable();
+    void spawnBallInPlunger();
+    void spawnExtraBallFromSaucer();
+    void clearBalls();
+
+    void setLeftFlipper(bool pressed);
+    void setRightFlipper(bool pressed);
+    void setLeftFlipperAnalog(double pressure);
+    void setRightFlipperAnalog(double pressure);
+    void setFlippersDisabled(bool disabled);
+    void setPlungerHeld(bool held);
+    void setPlungerAnalog(double pull);
+    bool releasePlunger(double strength);
+    void setKickbackLit(bool lit) { m_kickbackLit = lit; }
+    bool kickbackLit() const { return m_kickbackLit; }
+
+    void nudge(double dx, double dy);
+    void cycleRollovers(bool right);
+    void resetRollovers();
+
+    QVector<PhysicsEvent> step(double dt);
+
+    const QVector<PinballBall> &balls() const { return m_balls; }
+    const QVector<WallSegment> &walls() const { return m_walls; }
+    const QVector<Flipper> &flippers() const { return m_flippers; }
+    const QVector<PopBumper> &bumpers() const { return m_bumpers; }
+    const QVector<DropTarget> &dropTargets() const { return m_dropTargets; }
+    const QVector<StandupTarget> &standupTargets() const { return m_standupTargets; }
+    const QVector<RolloverLane> &rollovers() const { return m_rollovers; }
+    const QVector<SparkParticle> &sparks() const { return m_sparks; }
+    const QVector<QPointF> &rampPath() const { return m_rampPath; }
+
+    double plungerPull() const { return m_plungerPull; }
+    bool hasBallInPlunger() const;
+    QPointF saucerCenter() const { return m_saucerCenter; }
+    double saucerRadius() const { return m_saucerRadius; }
+    double saucerGlow() const { return m_saucerGlow; }
+    double rampGlow() const { return m_rampGlow; }
+    double kickbackFlash() const { return m_kickbackFlash; }
+    double leftSlingshotFlash() const { return m_slingFlash[0]; }
+    double rightSlingshotFlash() const { return m_slingFlash[1]; }
+    double shakeX() const { return m_shakeX; }
+    double shakeY() const { return m_shakeY; }
+
+    // Exposed for deterministic tests.
+    QVector<PinballBall> &mutableBalls() { return m_balls; }
+
+private:
+    void buildGeometry();
+    void addArcWalls(QPointF center, double rx, double ry, double startDeg, double endDeg, int segments,
+                     double restitution = 0.55);
+    void emitSparks(double x, double y, int count, double baseSpeed = 240.0, bool accent = true);
+
+    void stepFlippers(double dt);
+    void stepBallPhysics(PinballBall &ball, double dt, QVector<PhysicsEvent> &events);
+    void resolveWallCollision(PinballBall &ball, const WallSegment &wall, QVector<PhysicsEvent> &events);
+    void resolveFlipperCollision(PinballBall &ball, const Flipper &flipper, QVector<PhysicsEvent> &events);
+    void resolveBallCollisions();
+
+    QVector<PinballBall> m_balls;
+    QVector<WallSegment> m_walls;
+    QVector<Flipper> m_flippers;
+    QVector<PopBumper> m_bumpers;
+    QVector<DropTarget> m_dropTargets;
+    QVector<StandupTarget> m_standupTargets;
+    QVector<RolloverLane> m_rollovers;
+    QVector<SparkParticle> m_sparks;
+    QVector<QPointF> m_rampPath;
+
+    QPointF m_saucerCenter{114.0, 246.0};
+    double m_saucerRadius = 18.0;
+    double m_saucerCooldown = 0.0;
+    double m_saucerGlow = 0.0;
+    double m_rampGlow = 0.0;
+    double m_orbitCooldown = 0.0;
+    double m_dropBankResetTimer = 0.0;
+
+    bool m_leftPressed = false;
+    bool m_rightPressed = false;
+    double m_leftPressure = 0.0;
+    double m_rightPressure = 0.0;
+    double m_leftPower = 1.0;
+    double m_rightPower = 1.0;
+    bool m_flippersDisabled = false;
+    bool m_plungerHeld = false;
+    double m_plungerPull = 0.0;
+    bool m_kickbackLit = true;
+    double m_kickbackFlash = 0.0;
+    double m_slingFlash[2] = {0.0, 0.0};
+    double m_shakeX = 0.0;
+    double m_shakeY = 0.0;
+    int m_nextBallId = 1;
+    unsigned int m_rngState = 0x5EED1985u;
+
+    double randUnit();
+};
