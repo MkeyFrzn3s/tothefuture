@@ -140,6 +140,7 @@ enum class PhysicsEventType {
     KickbackSaved,
     WallHit,
     FlipperHit,
+    PlungerStrike,
     BallLaunched,
     BallDrained
 };
@@ -192,6 +193,7 @@ public:
     const QVector<QPointF> &portalRampPath() const { return m_portalRampPath; }
 
     double plungerPull() const { return m_plungerPull; }
+    double plungerHeadY() const { return m_plungerHeadY; }
     bool hasBallInPlunger() const;
     QPointF saucerCenter() const { return m_saucerCenter; }
     double saucerRadius() const { return m_saucerRadius; }
@@ -250,6 +252,10 @@ private:
     bool m_flippersDisabled = false;
     bool m_plungerHeld = false;
     double m_plungerPull = 0.0;
+    double m_plungerHeadY = TableMetrics::PlungerRestY;
+    double m_plungerVel = 0.0;
+    double m_plungerLaunchPower = 0.0;
+    bool m_plungerSnapping = false;
     bool m_kickbackLit = true;
     double m_kickbackFlash = 0.0;
     double m_slingFlash[2] = {0.0, 0.0};

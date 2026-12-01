@@ -88,8 +88,32 @@ private slots:
         phys.spawnBallInPlunger();
         phys.setPlungerAnalog(0.85);
         QVERIFY(std::abs(phys.plungerPull() - 0.85) < 0.01);
+        // Let ball settle onto the pulled striker tip, then release.
+        for (int i = 0; i < 30; ++i)
+            phys.step(1.0 / 60.0);
         QVERIFY(phys.releasePlunger(0.85));
+        for (int i = 0; i < 4; ++i)
+            phys.step(1.0 / 60.0);
         QVERIFY(phys.balls().first().vy < -1200.0);
+    }
+
+    void physicsPlungerDoesNotLaunchMidAirBall() {
+        PinballPhysics phys;
+        PinballBall b;
+        b.id = 1;
+        b.x = TableMetrics::PlungerCenterX;
+        b.y = 800.0; // falling in mid-air well above the plunger striker (932)
+        b.vy = 120.0;
+        b.inPlungerLane = true;
+        phys.mutableBalls().append(b);
+
+        // Pulling and releasing the plunger while the ball is in mid-air must NOT launch it!
+        phys.setPlungerAnalog(0.9);
+        phys.releasePlunger(0.9);
+        for (int i = 0; i < 5; ++i)
+            phys.step(1.0 / 60.0);
+        QVERIFY2(phys.balls().first().vy > 0.0,
+                 qPrintable(QString("Mid-air ball was launched prematurely! vy=%1").arg(phys.balls().first().vy)));
     }
 
     void physicsUpperCornersNeverTrapBalls() {

@@ -281,6 +281,10 @@ void PinballPhysics::resetTable() {
     m_flippersDisabled = false;
     m_plungerHeld = false;
     m_plungerPull = 0.0;
+    m_plungerHeadY = TableMetrics::PlungerRestY;
+    m_plungerVel = 0.0;
+    m_plungerLaunchPower = 0.0;
+    m_plungerSnapping = false;
     m_kickbackLit = true;
     m_kickbackFlash = 0.0;
     m_saucerCooldown = 0.0;
@@ -409,32 +413,37 @@ void PinballPhysics::setFlippersDisabled(bool disabled) {
 }
 
 void PinballPhysics::setPlungerAnalog(double pull) {
-    if (!m_plungerHeld)
+    if (!m_plungerHeld && !m_plungerSnapping) {
         m_plungerPull = qBound(0.0, pull, 1.0);
+        m_plungerHeadY = TableMetrics::PlungerRestY + m_plungerPull * TableMetrics::PlungerMaxPull;
+    }
 }
 
 bool PinballPhysics::releasePlunger(double strength) {
     const double power = qBound(0.0, strength, 1.0);
     m_plungerPull = 0.0;
-    if (power <= 0.05)
+    if (power <= 0.05) {
+        m_plungerHeadY = TableMetrics::PlungerRestY;
+        m_plungerVel = 0.0;
+        m_plungerSnapping = false;
         return false;
-
-    const double launchSpeed = 680.0 + power * 890.0 + (randUnit() - 0.5) * 30.0;
-    bool launched = false;
-    for (auto &ball : m_balls) {
-        if (ball.inPlungerLane && ball.x > TableMetrics::PlungerDividerX && ball.y > 760.0) {
-            ball.vy = -launchSpeed;
-            ball.vx = (randUnit() - 0.5) * 14.0;
-            emitSparks(ball.x, ball.y + ball.radius, 10, 220.0, true);
-            launched = true;
-        }
     }
-    return launched;
+
+    // Begin physical upward spring return of the plunger striker head; a ball
+    // is launched ONLY if it physically contacts the rising striker tip!
+    m_plungerLaunchPower = power;
+    m_plungerVel = -(700.0 + power * 920.0);
+    m_plungerSnapping = true;
+    return true;
 }
 
 void PinballPhysics::setPlungerHeld(bool held) {
-    if (!held && m_plungerHeld && m_plungerPull > 0.05)
+    if (held) {
+        m_plungerSnapping = false;
+        m_plungerVel = 0.0;
+    } else if (m_plungerHeld && m_plungerPull > 0.05) {
         releasePlunger(m_plungerPull);
+    }
     m_plungerHeld = held;
 }
 
@@ -771,13 +780,25 @@ void PinballPhysics::stepBallPhysics(PinballBall &ball, double dt, QVector<Physi
     ball.x += ball.vx * dt;
     ball.y += ball.vy * dt;
 
-    // 4. Plunger lane floor & launch state tracking.
+    // 4. Physical plunger striker contact & launch state tracking.
+    // Balls in the shooter lane ONLY get launched when physically contacting the
+    // rising striker head — falling balls higher up in the lane are unaffected.
     if (ball.x > TableMetrics::PlungerDividerX) {
-        const double plungerTopY = TableMetrics::PlungerRestY + m_plungerPull * TableMetrics::PlungerMaxPull;
-        if (ball.y + ball.radius > plungerTopY) {
-            ball.y = plungerTopY - ball.radius;
-            if (ball.vy > 0.0)
-                ball.vy = -ball.vy * 0.25;
+        const double contactY = m_plungerHeadY;
+        if (ball.y + ball.radius >= contactY) {
+            ball.y = contactY - ball.radius;
+            if (m_plungerSnapping && m_plungerVel < -120.0) {
+                ball.vy = m_plungerVel + (randUnit() - 0.5) * 28.0;
+                ball.vx = (randUnit() - 0.5) * 14.0;
+                emitSparks(ball.x, contactY, 10, 220.0, true);
+                events.append({PhysicsEventType::PlungerStrike, ball.id, ball.x, contactY, m_plungerLaunchPower});
+                // Striker transfers its momentum into the ball and completes its stroke.
+                m_plungerHeadY = TableMetrics::PlungerRestY;
+                m_plungerVel = 0.0;
+                m_plungerSnapping = false;
+            } else if (ball.vy > 0.0) {
+                ball.vy = -ball.vy * 0.22;
+            }
         }
     } else if (ball.inPlungerLane) {
         ball.inPlungerLane = false;
@@ -1001,8 +1022,10 @@ QVector<PhysicsEvent> PinballPhysics::step(double dt) {
         return events;
 
     // Spring plunger compression while Space is held.
-    if (m_plungerHeld)
+    if (m_plungerHeld) {
         m_plungerPull = std::min(1.0, m_plungerPull + clampedDt * 1.15);
+        m_plungerHeadY = TableMetrics::PlungerRestY + m_plungerPull * TableMetrics::PlungerMaxPull;
+    }
 
     // Decay visual flashes, cooldowns, and cabinet nudge shake.
     const double flashDecay = clampedDt * 3.8;
@@ -1061,9 +1084,22 @@ QVector<PhysicsEvent> PinballPhysics::step(double dt) {
     // Sub-stepped physics loop prevents ball tunneling at high speeds.
     const double subDt = clampedDt / SubSteps;
     for (int stepIdx = 0; stepIdx < SubSteps; ++stepIdx) {
+        // Advance snapping plunger striker head physically upward toward rest position.
+        if (m_plungerSnapping) {
+            m_plungerHeadY += m_plungerVel * subDt;
+            if (m_plungerHeadY <= TableMetrics::PlungerRestY) {
+                m_plungerHeadY = TableMetrics::PlungerRestY;
+                // Keep one final sub-step of contact impulse at restY if ball rests right on it,
+                // then finish the snap on the next sub-step after balls resolve.
+            }
+        }
         stepFlippers(subDt);
         for (auto &ball : m_balls)
             stepBallPhysics(ball, subDt, events);
+        if (m_plungerSnapping && m_plungerHeadY <= TableMetrics::PlungerRestY) {
+            m_plungerSnapping = false;
+            m_plungerVel = 0.0;
+        }
         resolveBallCollisions();
     }
 

@@ -184,111 +184,83 @@ void PlayfieldItem::drawBackgroundArt(QPainter *p, const QColor &accent, const Q
 }
 
 void PlayfieldItem::drawBallChannels(QPainter *p, const QColor &accent, const QColor &cyan) const {
-    // Renders smooth, milled physical pinball channels (continuous swept surfaces
-    // with brushed-metal gradients, inner shadows, and molded acrylic lane guides)
-    // instead of jagged overlapping line traces.
+    // Renders all ball channels as smooth, transparent etched crystal glass
+    // floating cleanly over the painted playfield artwork — zero opaque black
+    // bars, zero dotted lines, and seamless curved joins.
     p->save();
 
-    auto drawMilledChannel = [&](const QVector<QPointF> &rawPts, double halfWidth, const QColor &tint) {
-        const auto pts = smoothSpline(rawPts, 6);
-        const QPolygonF outerPoly = buildRibbonPolygon(pts, halfWidth + 2.5);
-        const QPolygonF bedPoly = buildRibbonPolygon(pts, halfWidth);
-        const QPolygonF groovePoly = buildRibbonPolygon(pts, halfWidth * 0.48);
+    auto drawGlassChannel = [&](const QVector<QPointF> &rawPts, double halfWidth, const QColor &tint) {
+        const auto pts = smoothSpline(rawPts, 8);
+        const QPolygonF glassBody = buildRibbonPolygon(pts, halfWidth);
+        const QPolygonF glassGlint = buildRibbonPolygon(pts, halfWidth * 0.36);
 
-        // Soft outer metallic housing bezel.
-        p->setPen(QPen(QColor(150, 175, 210, 55), 1.2));
-        p->setBrush(QColor(12, 16, 24, 195));
-        p->drawPolygon(outerPoly);
-
-        // Recessed brushed-gunmetal trough bed.
+        // Soft translucent crystal-glass channel tint (artwork remains visible underneath!).
+        QColor bodyCol = tint;
+        bodyCol.setAlpha(22);
         p->setPen(Qt::NoPen);
-        p->setBrush(QColor(6, 8, 13, 220));
-        p->drawPolygon(bedPoly);
+        p->setBrush(bodyCol);
+        p->drawPolygon(glassBody);
 
-        // Smooth center brushed-metal highlight running along the ball rolling line.
-        QColor sheen = tint;
-        sheen.setAlpha(28);
-        p->setBrush(sheen);
-        p->drawPolygon(groovePoly);
+        // Delicate glossy specular highlight down the smooth curved glass surface.
+        p->setBrush(QColor(255, 255, 255, 18));
+        p->drawPolygon(glassGlint);
     };
 
-    // 1. Plunger Shooter Lane (clean vertical milled steel trough on right).
+    // 1. Shooter lane: transparent frosted-glass trough on the right edge.
     {
-        QRectF chute(487.0, 232.0, 36.0, 752.0);
+        QRectF chute(487.0, 238.0, 36.0, 746.0);
         QLinearGradient sg(chute.left(), 0, chute.right(), 0);
-        sg.setColorAt(0.0, QColor(4, 6, 10, 235));
-        sg.setColorAt(0.22, QColor(22, 28, 40, 220));
-        sg.setColorAt(0.5, QColor(36, 44, 60, 210));
-        sg.setColorAt(0.78, QColor(20, 26, 38, 220));
-        sg.setColorAt(1.0, QColor(4, 6, 10, 235));
+        sg.setColorAt(0.0, QColor(200, 230, 255, 36));
+        sg.setColorAt(0.25, QColor(220, 240, 255, 16));
+        sg.setColorAt(0.55, QColor(255, 255, 255, 28));
+        sg.setColorAt(1.0, QColor(180, 215, 255, 34));
         p->setBrush(sg);
         p->setPen(Qt::NoPen);
         p->drawRect(chute);
     }
 
-    // 2. Smooth Continuous Top Arch & Left Orbit Speed-Trap Channel.
+    // 2. Top arch & Left Orbit 88 MPH glass channel.
     {
         QVector<QPointF> archPts;
-        for (int i = 0; i <= 28; ++i) {
-            const double deg = -180.0 * (static_cast<double>(i) / 28.0);
+        for (int i = 0; i <= 32; ++i) {
+            const double deg = -180.0 * (static_cast<double>(i) / 32.0);
             const double rad = deg * M_PI / 180.0;
             archPts.append({271.0 + std::cos(rad) * 235.0, 240.0 + std::sin(rad) * 203.0});
         }
         archPts.append({36.0, 290.0});
-        archPts.append({36.0, 330.0});
-        drawMilledChannel(archPts, 17.0, cyan);
+        archPts.append({36.0, 326.0});
+        drawGlassChannel(archPts, 17.5, cyan);
     }
 
-    // 3. Top F-L-X Rollover Channels: recessed acrylic-framed lane beds.
+    // 3. Top F-L-X Rollover glass troughs (clear beveled acrylic pockets).
     for (double lx : {201.0, 255.0, 309.0}) {
-        QRectF groove(lx - 21.0, 94.0, 42.0, 68.0);
+        QRectF groove(lx - 22.0, 94.0, 44.0, 68.0);
         QLinearGradient lg(groove.left(), 0, groove.right(), 0);
-        lg.setColorAt(0.0, QColor(6, 8, 12, 215));
-        lg.setColorAt(0.5, QColor(26, 34, 48, 175));
-        lg.setColorAt(1.0, QColor(6, 8, 12, 215));
+        lg.setColorAt(0.0, QColor(220, 240, 255, 32));
+        lg.setColorAt(0.5, QColor(255, 255, 255, 16));
+        lg.setColorAt(1.0, QColor(220, 240, 255, 32));
         p->setBrush(lg);
-        p->setPen(QPen(QColor(accent.red(), accent.green(), accent.blue(), 42), 1.0));
-        p->drawRoundedRect(groove, 12.0, 12.0);
+        p->setPen(QPen(QColor(255, 255, 255, 58), 1.0));
+        p->drawRoundedRect(groove, 14.0, 14.0);
     }
 
-    // 4. Upper-Right Flipper Feed Channel.
-    drawMilledChannel({{480.0, 338.0}, {468.0, 400.0}, {456.0, 448.0}}, 14.0, cyan);
+    // 4. Upper-Right Flipper smooth glass feed chute.
+    drawGlassChannel({{480.0, 344.0}, {468.0, 402.0}, {455.0, 452.0}}, 14.0, cyan);
 
-    // 5. Smooth Continuous Left & Right Outlane + Inlane Channels.
-    drawMilledChannel({{36.0, 728.0}, {36.0, 834.0}, {98.0, 886.0}, {166.0, 934.0}}, 16.0, accent);
-    drawMilledChannel({{468.0, 694.0}, {468.0, 834.0}, {406.0, 886.0}, {338.0, 934.0}}, 16.0, QColor("#8fa1bd"));
-    drawMilledChannel({{73.0, 710.0}, {73.0, 788.0}, {108.0, 822.0}, {146.0, 854.0}}, 16.5, accent);
-    drawMilledChannel({{431.0, 710.0}, {431.0, 788.0}, {396.0, 822.0}, {358.0, 854.0}}, 16.5, accent);
+    // 5. Left & Right Outlane + Inlane transparent glass chutes aligned cleanly with rails.
+    drawGlassChannel({{36.0, 738.0}, {36.0, 838.0}, {100.0, 888.0}, {164.0, 934.0}}, 16.5, accent);
+    drawGlassChannel({{468.0, 698.0}, {468.0, 838.0}, {404.0, 888.0}, {340.0, 934.0}}, 16.5, QColor("#a8c8f0"));
+    drawGlassChannel({{73.0, 718.0}, {73.0, 790.0}, {108.0, 822.0}, {146.0, 856.0}}, 16.5, accent);
+    drawGlassChannel({{431.0, 718.0}, {431.0, 790.0}, {396.0, 822.0}, {358.0, 856.0}}, 16.5, accent);
 
-    // Molded translucent acrylic lane dividers (F-L-X fins & inlane dividers).
-    auto drawAcrylicFin = [&](QPointF a, QPointF b) {
-        p->setPen(QPen(QColor(0, 0, 0, 150), 10.0, Qt::SolidLine, Qt::RoundCap));
-        p->drawLine(QPointF(a.x() + 1.5, a.y() + 2.0), QPointF(b.x() + 1.5, b.y() + 2.0));
-        p->setPen(QPen(QColor("#2c384e"), 8.0, Qt::SolidLine, Qt::RoundCap));
-        p->drawLine(a, b);
-        QColor edge = accent;
-        edge.setAlpha(155);
-        p->setPen(QPen(edge, 3.2, Qt::SolidLine, Qt::RoundCap));
-        p->drawLine(a, b);
-        p->setPen(QPen(QColor(255, 255, 255, 190), 1.1, Qt::SolidLine, Qt::RoundCap));
-        p->drawLine(a, b);
-    };
-    drawAcrylicFin({174, 102}, {174, 160});
-    drawAcrylicFin({228, 92}, {228, 160});
-    drawAcrylicFin({282, 92}, {282, 160});
-    drawAcrylicFin({336, 102}, {336, 160});
-    drawAcrylicFin({54, 736}, {54, 793});
-    drawAcrylicFin({450, 694}, {450, 793});
-
-    // Lower brushed-metal cabinet apron wings.
+    // Translucent smoked-glass cabinet apron wings beneath the flippers.
     QPolygonF apronL({{18, 844}, {162, 940}, {190, 998}, {18, 998}});
     QPolygonF apronR({{486, 844}, {342, 940}, {314, 998}, {486, 998}});
     QLinearGradient apronGrad(0, 844, 0, 998);
-    apronGrad.setColorAt(0.0, QColor("#181e2c"));
-    apronGrad.setColorAt(0.4, QColor("#0f131d"));
-    apronGrad.setColorAt(1.0, QColor("#07090e"));
+    apronGrad.setColorAt(0.0, QColor(24, 32, 48, 130));
+    apronGrad.setColorAt(1.0, QColor(8, 10, 16, 195));
     p->setBrush(apronGrad);
-    p->setPen(QPen(QColor("#38465e"), 1.5));
+    p->setPen(QPen(QColor(220, 240, 255, 72), 1.2));
     p->drawPolygon(apronL);
     p->drawPolygon(apronR);
 
@@ -302,24 +274,17 @@ void PlayfieldItem::drawTimeSectorStatic(QPainter *p, const QColor &accent, cons
                            : era == "2085" ? cyan
                                            : accent;
 
-    // Subtle enclosed Time Sector rim plate & beveled metallic bulkhead.
-    QPainterPath bulkhead;
-    bulkhead.moveTo(18.0, 408.0);
-    bulkhead.lineTo(100.0, 422.0);
-    bulkhead.lineTo(188.0, 458.0);
-    p->setBrush(Qt::NoBrush);
-    p->setPen(QPen(QColor(0, 0, 0, 175), 11.5, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
-    p->drawPath(bulkhead);
-    p->setPen(QPen(QColor("#4c5a74"), 6.5, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
-    p->drawPath(bulkhead);
-    p->setPen(QPen(sectorCol, 2.2, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
-    p->drawPath(bulkhead);
-
-    // Subtle glowing Flux Gate threshold line across center opening.
-    QColor gateCol = sectorCol;
-    gateCol.setAlpha(115);
-    p->setPen(QPen(gateCol, 1.8, Qt::DotLine));
-    p->drawLine(QPointF(196.0, 452.0), QPointF(352.0, 452.0));
+    // Smooth translucent glowing glass light-bar across the center Flux Gate (zero dotted lines!).
+    QLinearGradient gateGrad(194.0, 452.0, 354.0, 452.0);
+    QColor gMid = sectorCol;
+    gMid.setAlpha(120);
+    gateGrad.setColorAt(0.0, Qt::transparent);
+    gateGrad.setColorAt(0.25, gMid);
+    gateGrad.setColorAt(0.5, QColor(255, 255, 255, 165));
+    gateGrad.setColorAt(0.75, gMid);
+    gateGrad.setColorAt(1.0, Qt::transparent);
+    p->setPen(QPen(QBrush(gateGrad), 2.5, Qt::SolidLine, Qt::RoundCap));
+    p->drawLine(QPointF(194.0, 452.0), QPointF(354.0, 452.0));
 
     QFont tf("monospace");
     tf.setPixelSize(8);
@@ -338,14 +303,17 @@ void PlayfieldItem::drawHabitrail(QPainter *p, const QVector<QPointF> &rawPts, c
     if (rawPts.size() < 2)
         return;
 
-    // Smooth Catmull-Rom curve produces authentic bent chrome pinball wireforms!
-    const auto pts = smoothSpline(rawPts, 8);
-    const double halfTrack = 9.5;
-    QVector<QPointF> leftPts, rightPts;
+    // Sculpted transparent crystal-glass ramp chute (smooth Catmull-Rom curve,
+    // clear glass body, refracted frosted-glass edges, and curved white glass sheen —
+    // zero ladder cross-rungs and zero opaque fills).
+    const auto pts = smoothSpline(rawPts, 10);
+    const double halfTrack = 10.5;
+    QVector<QPointF> leftPts, rightPts, sheenPts;
     leftPts.reserve(pts.size());
     rightPts.reserve(pts.size());
+    sheenPts.reserve(pts.size());
 
-    QPainterPath centerPath, leftRail, rightRail;
+    QPainterPath centerPath, leftRail, rightRail, sheenPath;
     for (int i = 0; i < pts.size(); ++i) {
         const QPointF prev = pts[std::max(0, i - 1)];
         const QPointF next = pts[std::min(static_cast<int>(pts.size()) - 1, i + 1)];
@@ -360,54 +328,55 @@ void PlayfieldItem::drawHabitrail(QPainter *p, const QVector<QPointF> &rawPts, c
         const double ny = tx;
         leftPts.append({pts[i].x() + nx * halfTrack, pts[i].y() + ny * halfTrack});
         rightPts.append({pts[i].x() - nx * halfTrack, pts[i].y() - ny * halfTrack});
+        sheenPts.append({pts[i].x() + nx * (halfTrack * 0.42), pts[i].y() + ny * (halfTrack * 0.42)});
         if (i == 0) {
             centerPath.moveTo(pts[i]);
             leftRail.moveTo(leftPts[i]);
             rightRail.moveTo(rightPts[i]);
+            sheenPath.moveTo(sheenPts[i]);
         } else {
             centerPath.lineTo(pts[i]);
             leftRail.lineTo(leftPts[i]);
             rightRail.lineTo(rightPts[i]);
+            sheenPath.lineTo(sheenPts[i]);
         }
     }
 
     p->save();
     p->setBrush(Qt::NoBrush);
 
-    // 1. Soft elevated drop shadow onto the playfield below.
+    // 1. Soft translucent glass shadow hovering above the playfield.
     p->save();
-    p->translate(7.0, 11.0);
-    p->setPen(QPen(QColor(0, 0, 0, 95), 22.0, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    p->translate(6.0, 10.0);
+    p->setPen(QPen(QColor(0, 0, 0, 56), 23.0, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
     p->drawPath(centerPath);
     p->restore();
 
-    // 2. Smooth translucent smoked-plexiglass ramp floor.
-    QColor bed = glowColor;
-    bed.setAlphaF(0.10 + 0.22 * glow);
-    p->setPen(QPen(bed, 19.0, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
-    p->drawPath(centerPath);
+    // 2. Crystal-clear glass chute interior (swept ribbon polygon for zero stroke artifacts).
+    const QPolygonF glassRibbon = buildRibbonPolygon(pts, halfTrack);
+    QColor glassBody = glow > 0.1 ? glowColor : QColor(210, 238, 255);
+    glassBody.setAlphaF(0.11 + 0.22 * glow);
+    p->setPen(Qt::NoPen);
+    p->setBrush(glassBody);
+    p->drawPolygon(glassRibbon);
 
-    // 3. Evenly spaced brushed-steel cross-rungs along the smooth curve.
-    QColor rungCol = railTint;
-    rungCol.setAlpha(145);
-    p->setPen(QPen(rungCol, 1.9, Qt::SolidLine, Qt::RoundCap));
-    double accumDist = 0.0;
-    for (int i = 1; i < pts.size(); ++i) {
-        accumDist += std::hypot(pts[i].x() - pts[i - 1].x(), pts[i].y() - pts[i - 1].y());
-        if (accumDist >= 32.0) {
-            accumDist = 0.0;
-            p->drawLine(leftPts[i], rightPts[i]);
-        }
-    }
+    // 3. Soft glossy light-refraction band curving smoothly inside the clear glass.
+    p->setBrush(Qt::NoBrush);
+    p->setPen(QPen(QColor(255, 255, 255, static_cast<int>(28 + 45 * glow)), 5.0,
+                   Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    p->drawPath(sheenPath);
 
-    // 4. Twin 3D chrome cylindrical wireform rails with bright top specular highlight.
-    const QColor bodyCol = glow > 0.12 ? glowColor : railTint;
+    // 4. Translucent refracted glass sidewalls (soft tinted bloom + frosted rim + white glint).
+    QColor edgeBloom = glow > 0.1 ? glowColor : railTint;
+    edgeBloom.setAlphaF(0.28 + 0.45 * glow);
+    QColor edgeGlass = glow > 0.1 ? glowColor.lighter(125) : railTint;
+    edgeGlass.setAlphaF(0.55 + 0.40 * glow);
     for (const auto &rail : {leftRail, rightRail}) {
-        p->setPen(QPen(QColor("#111722"), 5.0, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        p->setPen(QPen(edgeBloom, 5.4, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
         p->drawPath(rail);
-        p->setPen(QPen(bodyCol, 3.0, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        p->setPen(QPen(edgeGlass, 2.2, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
         p->drawPath(rail);
-        p->setPen(QPen(QColor(255, 255, 255, 210), 1.0, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        p->setPen(QPen(QColor(255, 255, 255, 225), 0.9, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
         p->drawPath(rail);
     }
     p->restore();
@@ -419,26 +388,57 @@ void PlayfieldItem::drawStaticRailsAndPosts(QPainter *p, const QColor &accent) c
     const auto &phys = m_backend->physics();
     p->save();
 
-    // Raised 3D brushed-steel playfield rails.
+    // Merge contiguous wall segments into continuous QPainterPaths so corners
+    // join smoothly with zero mismatched ends, rendered as translucent etched glass walls!
+    QVector<QPainterPath> mergedPaths;
+    QPointF lastEnd(-9999.0, -9999.0);
     for (const auto &wall : phys.walls()) {
         if (wall.oneWay) {
-            p->setPen(QPen(QColor("#8ea2bd"), 2.2, Qt::DashLine));
+            // Smooth translucent hinged glass one-way flap (no dashed line!).
+            p->setPen(QPen(QColor(185, 225, 255, 75), 5.0, Qt::SolidLine, Qt::RoundCap));
+            p->drawLine(wall.a, wall.b);
+            p->setPen(QPen(QColor(255, 255, 255, 190), 1.3, Qt::SolidLine, Qt::RoundCap));
             p->drawLine(wall.a, wall.b);
             drawChromePost(p, wall.a, 4.5, accent);
+            lastEnd = {-9999.0, -9999.0};
             continue;
         }
-        if (wall.isSlingshot)
-            continue; // Slingshot elastic bands render dynamically for impact flash.
+        if (wall.isSlingshot) {
+            lastEnd = {-9999.0, -9999.0};
+            continue;
+        }
 
-        p->setPen(QPen(QColor(0, 0, 0, 140), 6.8, Qt::SolidLine, Qt::RoundCap));
-        p->drawLine(QPointF(wall.a.x() + 1.5, wall.a.y() + 2.0), QPointF(wall.b.x() + 1.5, wall.b.y() + 2.0));
-        p->setPen(QPen(QColor("#38455c"), 5.0, Qt::SolidLine, Qt::RoundCap));
-        p->drawLine(wall.a, wall.b);
-        p->setPen(QPen(QColor("#c4d3e8"), 1.7, Qt::SolidLine, Qt::RoundCap));
-        p->drawLine(wall.a, wall.b);
+        const bool connected = std::hypot(wall.a.x() - lastEnd.x(), wall.a.y() - lastEnd.y()) < 1.5;
+        if (connected && !mergedPaths.isEmpty()) {
+            mergedPaths.last().lineTo(wall.b);
+        } else {
+            QPainterPath path;
+            path.moveTo(wall.a);
+            path.lineTo(wall.b);
+            mergedPaths.append(path);
+        }
+        lastEnd = wall.b;
     }
 
-    // Bolted chrome posts with rubber sleeves on key lane tips & slingshot corners.
+    p->setBrush(Qt::NoBrush);
+    for (const auto &path : mergedPaths) {
+        // Subtle cast shadow under the glass rail.
+        p->save();
+        p->translate(1.5, 2.2);
+        p->setPen(QPen(QColor(0, 0, 0, 85), 6.5, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        p->drawPath(path);
+        p->restore();
+
+        // Translucent frosted crystal-glass wall body.
+        p->setPen(QPen(QColor(170, 212, 255, 78), 5.0, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        p->drawPath(path);
+
+        // Crisp liquid-glass white specular rim running cleanly along the joined curve.
+        p->setPen(QPen(QColor(240, 250, 255, 200), 1.35, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        p->drawPath(path);
+    }
+
+    // Bolted chrome posts with clear glass/rubber sleeves on lane tips & slingshot corners.
     for (const QPointF &post : QVector<QPointF>{
              {174, 102}, {228, 92}, {282, 92}, {336, 102},
              {174, 160}, {228, 160}, {282, 160}, {336, 160},
@@ -694,11 +694,18 @@ void PlayfieldItem::drawPortalRampDynamic(QPainter *p, const QColor &accent, con
     p->save();
     p->translate(vortex);
     p->rotate(m_backend->fluxPulse() * 57.3);
-    p->setPen(QPen(portalCol, 2.0, Qt::DashLine));
+    // Smooth translucent rotating glass plasma arcs (zero dashed/dotted rings!).
+    QColor ringCol = portalCol;
+    ringCol.setAlpha(150);
+    p->setPen(QPen(ringCol, 2.2, Qt::SolidLine, Qt::RoundCap));
     p->setBrush(Qt::NoBrush);
-    p->drawEllipse(QPointF(0, 0), 21.0, 21.0);
-    p->setPen(QPen(accent, 1.6, Qt::DotLine));
-    p->drawEllipse(QPointF(0, 0), 13.0, 13.0);
+    p->drawArc(QRectF(-21, -21, 42, 42), 0, 120 * 16);
+    p->drawArc(QRectF(-21, -21, 42, 42), 180 * 16, 120 * 16);
+    QColor innerArc = accent;
+    innerArc.setAlpha(185);
+    p->setPen(QPen(innerArc, 1.8, Qt::SolidLine, Qt::RoundCap));
+    p->drawArc(QRectF(-14, -14, 28, 28), 60 * 16, 110 * 16);
+    p->drawArc(QRectF(-14, -14, 28, 28), 240 * 16, 110 * 16);
     p->restore();
 
     QFont vf("monospace");
@@ -1060,10 +1067,10 @@ void PlayfieldItem::paint(QPainter *p) {
 
     drawSpinner(p, accent, cyan);
 
-    // Spring Plunger assembly in right shooter lane.
+    // Spring Plunger assembly in right shooter lane (tracks physical striker position).
     {
         const double pull = phys.plungerPull();
-        const double headY = TableMetrics::PlungerRestY + pull * TableMetrics::PlungerMaxPull;
+        const double headY = phys.plungerHeadY();
         const double bottomY = 994.0;
         p->setPen(QPen(QColor("#8e9bb4"), 2.2));
         const int coils = 8;

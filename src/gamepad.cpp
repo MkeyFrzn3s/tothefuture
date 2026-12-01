@@ -87,6 +87,7 @@ GamepadManager::State GamepadManager::poll() {
     if (!m_initialized)
         return st;
 
+    SDL_UpdateGamepads();
     SDL_Event ev;
     while (SDL_PollEvent(&ev)) {
         if (ev.type == SDL_EVENT_GAMEPAD_ADDED) {
@@ -100,8 +101,15 @@ GamepadManager::State GamepadManager::poll() {
         }
     }
 
-    if (!m_gamepad)
-        return st;
+    // Periodic hotplug rescan when idle catches controllers waking from sleep.
+    if (!m_gamepad) {
+        if (++m_rescanCounter >= 45) {
+            m_rescanCounter = 0;
+            openFirstGamepad();
+        }
+        if (!m_gamepad)
+            return st;
+    }
 
     // Analog triggers L2 & R2 give continuous strength/speed control; L1 & R1
     // act as instant full-power digital alternatives.

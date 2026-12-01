@@ -59,4 +59,5 @@ private:
     bool m_prevStart = false;
     bool m_prevSouth = false;
     int m_lastPlungerNotch = 0;
+    int m_rescanCounter = 0;
 };

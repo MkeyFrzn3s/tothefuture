@@ -142,10 +142,7 @@ void Backend::setRightFlipper(bool pressed) {
 void Backend::setPlungerHeld(bool held) {
     if (m_gameState != "playing")
         return;
-    const bool releasing = !held && m_physics.plungerPull() > 0.05 && m_physics.hasBallInPlunger();
     m_physics.setPlungerHeld(held);
-    if (releasing)
-        m_audio.playSfx(SoundEffect::Launch, 0.85f);
 }
 
 void Backend::nudgeLeft() { applyNudge(-1.0, -0.35); }
@@ -397,6 +394,11 @@ void Backend::handlePhysicsEvent(const PhysicsEvent &ev) {
         return;
 
     switch (ev.type) {
+    case PhysicsEventType::PlungerStrike:
+        m_audio.playSfx(SoundEffect::Launch, static_cast<float>(0.55 + 0.40 * ev.speed));
+        m_gamepad.rumble(static_cast<float>(0.25 + 0.55 * ev.speed), 0.45f, 110);
+        break;
+
     case PhysicsEventType::BallLaunched:
         m_ballSaveTimer = 10.0;
         m_skillShotTimer = 4.0;
@@ -850,12 +852,9 @@ void Backend::pollGamepad() {
         m_physics.setRightFlipperAnalog(pad.rightTrigger);
     }
 
-    // Right analog stick down pulls the spring plunger; releasing launches proportionally!
+    // Right analog stick down pulls the spring plunger; releasing snaps the striker upward!
     if (pad.plungerJustReleased) {
-        if (m_physics.releasePlunger(pad.plungerReleaseStrength)) {
-            m_audio.playSfx(SoundEffect::Launch, static_cast<float>(0.55 + 0.40 * pad.plungerReleaseStrength));
-            m_gamepad.rumble(static_cast<float>(0.25 + 0.55 * pad.plungerReleaseStrength), 0.45f, 110);
-        }
+        m_physics.releasePlunger(pad.plungerReleaseStrength);
     } else if (pad.plungerPull > 0.0 || m_physics.hasBallInPlunger()) {
         m_physics.setPlungerAnalog(pad.plungerPull);
     }
