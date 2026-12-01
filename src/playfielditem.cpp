@@ -10,7 +10,9 @@
 #include <algorithm>
 #include <cmath>
 
-PlayfieldItem::PlayfieldItem(QQuickItem *parent) : QQuickPaintedItem(parent) {
+PlayfieldItem::PlayfieldItem(QQuickItem *parent)
+    : QQuickPaintedItem(parent),
+      m_bgArt(":/art/playfield_bg.jpg") {
     setAntialiasing(true);
     setRenderTarget(QQuickPaintedItem::Image);
     setOpaquePainting(false);
@@ -52,27 +54,51 @@ void PlayfieldItem::setCornerRadius(int radius) {
 void PlayfieldItem::drawBackgroundArt(QPainter *p, const QColor &accent, const QColor &cyan) const {
     // Deep obsidian cabinet gradient.
     QLinearGradient bg(0, 0, 0, TableMetrics::Height);
-    bg.setColorAt(0.0, QColor("#0d1017"));
-    bg.setColorAt(0.5, QColor("#11141d"));
-    bg.setColorAt(1.0, QColor("#090b10"));
+    bg.setColorAt(0.0, QColor("#0a0d14"));
+    bg.setColorAt(0.5, QColor("#0f131d"));
+    bg.setColorAt(1.0, QColor("#080a10"));
     p->fillRect(QRectF(0, 0, TableMetrics::Width, TableMetrics::Height), bg);
+
+    // Painted realistic playfield character & Cybertruck artwork, framed cleanly
+    // inside the active playfield with soft edge darkening so balls & lamps pop!
+    if (!m_bgArt.isNull()) {
+        p->save();
+        p->setOpacity(0.56);
+        const QRectF artRect(18.0, 48.0, 468.0, 840.0);
+        p->drawImage(artRect, m_bgArt);
+        p->restore();
+
+        // Dark radial vignette keeps the upper rollovers, bumpers, and lower flippers high-contrast.
+        QRadialGradient vig(252.0, 520.0, 520.0);
+        vig.setColorAt(0.0, QColor(8, 10, 16, 48));
+        vig.setColorAt(0.65, QColor(8, 10, 16, 118));
+        vig.setColorAt(1.0, QColor(8, 10, 16, 215));
+        p->fillRect(QRectF(0, 0, TableMetrics::Width, TableMetrics::Height), vig);
+    }
+
+    // Dynamic Time Era atmospheric wash (1955 PAST = warm amber; 2085 FUTURE = hyper cyan).
+    if (m_backend) {
+        const QString era = m_backend->timeEra();
+        if (era == "1955") {
+            QColor warm("#FF9500");
+            warm.setAlpha(m_backend->eraWarpActive() ? 38 : 18);
+            p->fillRect(QRectF(0, 0, TableMetrics::Width, TableMetrics::Height), warm);
+        } else if (era == "2085") {
+            QColor fut = cyan;
+            fut.setAlpha(m_backend->eraWarpActive() ? 42 : 20);
+            p->fillRect(QRectF(0, 0, TableMetrics::Width, TableMetrics::Height), fut);
+        }
+    }
 
     // Subtle synth-blueprint perspective grid across the playfield.
     p->save();
     QColor gridCol = accent;
-    gridCol.setAlpha(18);
+    gridCol.setAlpha(15);
     p->setPen(QPen(gridCol, 1.0));
     for (double y = 100.0; y < 960.0; y += 44.0)
         p->drawLine(QPointF(18.0, y), QPointF(486.0, y));
     for (double x = 52.0; x < 486.0; x += 48.0)
         p->drawLine(QPointF(x, 60.0), QPointF(x, 960.0));
-
-    // Subtle twin electric highway rails receding toward the Flux Core.
-    QColor laneGlow = cyan;
-    laneGlow.setAlpha(28);
-    p->setPen(QPen(laneGlow, 1.5, Qt::DashLine));
-    p->drawLine(QPointF(140.0, 920.0), QPointF(215.0, 460.0));
-    p->drawLine(QPointF(364.0, 920.0), QPointF(289.0, 460.0));
     p->restore();
 }
 
@@ -166,93 +192,66 @@ void PlayfieldItem::drawFluxCore(QPainter *p, const QColor &accent, const QColor
 }
 
 void PlayfieldItem::drawCybertruckArt(QPainter *p, const QColor &accent, const QColor &cyan, int speedMph) const {
-    // Sleek stainless-steel Cybertruck blueprint embedded in the lower-center playfield.
-    // Lights up with glowing tire flux trails as speed climbs toward 88 MPH!
+    // Inlaid Playfield Digital Time Circuits & Speedometer ("00 -> 88 MPH") +
+    // electric tire trails under the painted Cybertruck artwork.
     const double cx = 252.0;
-    const double cy = 672.0;
+    const double cy = 720.0;
     const double charge = qBound(0.0, speedMph / 88.0, 1.0);
 
     p->save();
 
     // Glowing twin tire tracks when speed builds up (flame/electric trails at 88 MPH).
-    if (charge > 0.12) {
-        QLinearGradient trailGrad(cx, cy + 28.0, cx, cy + 125.0);
+    if (charge > 0.10) {
+        QLinearGradient trailGrad(cx, cy + 16.0, cx, cy + 110.0);
         QColor t0 = speedMph >= 88 ? QColor("#FF9500") : accent;
-        t0.setAlphaF(0.55 * charge);
+        t0.setAlphaF(0.65 * charge);
         QColor t1 = cyan;
         t1.setAlphaF(0.0);
         trailGrad.setColorAt(0.0, t0);
         trailGrad.setColorAt(1.0, t1);
-        p->setPen(QPen(QBrush(trailGrad), 5.0 + 3.0 * charge, Qt::SolidLine, Qt::RoundCap));
-        p->drawLine(QPointF(cx - 38.0, cy + 28.0), QPointF(cx - 56.0, cy + 118.0));
-        p->drawLine(QPointF(cx + 38.0, cy + 28.0), QPointF(cx + 56.0, cy + 118.0));
+        p->setPen(QPen(QBrush(trailGrad), 5.0 + 3.5 * charge, Qt::SolidLine, Qt::RoundCap));
+        p->drawLine(QPointF(cx - 42.0, cy + 16.0), QPointF(cx - 58.0, cy + 104.0));
+        p->drawLine(QPointF(cx + 42.0, cy + 16.0), QPointF(cx + 58.0, cy + 104.0));
     }
 
-    // Iconic angular stainless-steel Cybertruck body (side-angled perspective silhouette).
-    QPolygonF body;
-    body << QPointF(cx - 76.0, cy + 14.0)  // front bumper
-         << QPointF(cx - 70.0, cy - 4.0)   // front hood edge
-         << QPointF(cx - 6.0, cy - 30.0)   // sharp roof apex!
-         << QPointF(cx + 76.0, cy - 10.0)  // rear tonneau slope
-         << QPointF(cx + 78.0, cy + 14.0); // rear bumper
-
-    QLinearGradient steel(cx - 76.0, cy - 30.0, cx + 78.0, cy + 16.0);
-    steel.setColorAt(0.0, QColor("#2a3140"));
-    steel.setColorAt(0.45, QColor("#4a5568"));
-    steel.setColorAt(0.52, QColor("#67748b"));
-    steel.setColorAt(1.0, QColor("#1d2330"));
-    p->setBrush(steel);
-    QColor edge = accent;
-    edge.setAlpha(140 + static_cast<int>(100 * charge));
-    p->setPen(QPen(edge, 1.8));
-    p->drawPolygon(body);
-
-    // Side window wedge.
-    QPolygonF glass;
-    glass << QPointF(cx - 42.0, cy - 8.0)
-          << QPointF(cx - 6.0, cy - 23.0)
-          << QPointF(cx + 28.0, cy - 13.0)
-          << QPointF(cx + 22.0, cy - 4.0);
-    p->setBrush(QColor("#0c1018"));
-    p->setPen(QPen(cyan.darker(140), 1.0));
-    p->drawPolygon(glass);
-
-    // Angular wheel arches & wheels.
-    for (double wx : {cx - 44.0, cx + 46.0}) {
-        p->setBrush(QColor("#0b0d12"));
-        p->setPen(QPen(QColor("#6d7b92"), 1.6));
-        p->drawEllipse(QPointF(wx, cy + 14.0), 14.0, 14.0);
-        p->setBrush(accent);
-        p->setPen(Qt::NoPen);
-        p->drawEllipse(QPointF(wx, cy + 14.0), 4.0, 4.0);
+    // Fallback vector Cybertruck if artwork failed to load.
+    if (m_bgArt.isNull()) {
+        QPolygonF body;
+        body << QPointF(cx - 76.0, cy - 26.0)
+             << QPointF(cx - 70.0, cy - 44.0)
+             << QPointF(cx - 6.0, cy - 70.0)
+             << QPointF(cx + 76.0, cy - 50.0)
+             << QPointF(cx + 78.0, cy - 26.0);
+        p->setBrush(QColor("#3c4658"));
+        p->setPen(QPen(accent, 1.8));
+        p->drawPolygon(body);
     }
 
-    // Iconic full-width LED Cybertruck headlight bar & taillight bar.
-    p->setPen(QPen(QColor("#E8FBFF"), 3.2, Qt::SolidLine, Qt::RoundCap));
-    p->drawLine(QPointF(cx - 75.0, cy - 2.0), QPointF(cx - 60.0, cy - 2.0));
-    p->setPen(QPen(QColor("#FF3B30"), 3.0, Qt::SolidLine, Qt::RoundCap));
-    p->drawLine(QPointF(cx + 66.0, cy - 7.0), QPointF(cx + 77.0, cy - 7.0));
-
-    // Inlaid Playfield Digital Speedometer ("00 -> 88 MPH").
-    QRectF speedBox(cx - 56.0, cy + 36.0, 112.0, 26.0);
-    p->setBrush(QColor("#0a0d14"));
-    p->setPen(QPen(speedMph >= 88 ? QColor("#FF9500") : accent, 1.5));
+    // Inlaid Playfield Digital Time-Circuits Speedometer ("00 -> 88 MPH" + Active Era).
+    QRectF speedBox(cx - 76.0, cy + 28.0, 152.0, 26.0);
+    p->setBrush(QColor("#dd0a0d14"));
+    const QColor eraCol = (m_backend && m_backend->timeEra() == "2085") ? cyan
+                        : (m_backend && m_backend->timeEra() == "1955") ? QColor("#FF9500")
+                                                                        : accent;
+    p->setPen(QPen(speedMph >= 88 ? QColor("#FF9500") : eraCol, 1.8));
     p->drawRoundedRect(speedBox, 4.0, 4.0);
 
     QFont spdFont("monospace");
-    spdFont.setPixelSize(14);
+    spdFont.setPixelSize(13);
     spdFont.setBold(true);
     p->setFont(spdFont);
-    p->setPen(speedMph >= 88 ? QColor("#FF9500") : accent);
-    p->drawText(speedBox, Qt::AlignCenter, QString("%1 MPH").arg(speedMph, 2, 10, QLatin1Char('0')));
+    const QString eraStr = m_backend ? m_backend->timeEra() : QStringLiteral("1985");
+    p->setPen(speedMph >= 88 ? QColor("#FF9500") : eraCol);
+    p->drawText(speedBox, Qt::AlignCenter,
+                QString("%1  •  %2 MPH").arg(eraStr).arg(speedMph, 2, 10, QLatin1Char('0')));
 
     // "FLUX SHIELD" Ball Save insert between the bottom flippers.
     if (m_backend && m_backend->ballSaveActive()) {
         const double blink = 0.5 + 0.5 * std::sin(m_backend->fluxPulse() * 3.0);
         QColor shieldCol = cyan;
-        shieldCol.setAlphaF(0.35 + 0.65 * blink);
-        QRectF shieldRect(cx - 48.0, 816.0, 96.0, 22.0);
-        p->setBrush(QColor("#0d131d"));
+        shieldCol.setAlphaF(0.45 + 0.55 * blink);
+        QRectF shieldRect(cx - 50.0, 816.0, 100.0, 22.0);
+        p->setBrush(QColor("#e00d131d"));
         p->setPen(QPen(shieldCol, 2.0));
         p->drawRoundedRect(shieldRect, 4.0, 4.0);
         QFont sf("monospace");
@@ -316,33 +315,145 @@ void PlayfieldItem::drawRamp(QPainter *p, const QColor &accent, const QColor &cy
     p->restore();
 }
 
+void PlayfieldItem::drawPortalRamp(QPainter *p, const QColor &accent, const QColor &cyan) const {
+    if (!m_backend)
+        return;
+    const auto &pts = m_backend->physics().portalRampPath();
+    if (pts.size() < 2)
+        return;
+
+    p->save();
+    QPainterPath path;
+    path.moveTo(pts.first());
+    for (int i = 1; i < pts.size(); ++i)
+        path.lineTo(pts[i]);
+
+    const double glow = m_backend->physics().portalRampGlow();
+    const double pulse = 0.35 + 0.35 * std::sin(m_backend->fluxPulse() * 2.2);
+    const QColor portalCol = m_backend->timeEra() == "1955" ? QColor("#FF9500") : cyan;
+
+    // Translucent plasma tunnel deck.
+    QColor deck = portalCol;
+    deck.setAlphaF(0.14 + 0.28 * glow);
+    p->setPen(QPen(deck, 20.0, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    p->setBrush(Qt::NoBrush);
+    p->drawPath(path);
+
+    // Outer neon guide rails.
+    QColor rail = glow > 0.05 ? QColor("#FFFFFF") : portalCol;
+    rail.setAlphaF(0.55 + 0.45 * std::max(glow, pulse));
+    p->setPen(QPen(rail, 2.8, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    p->drawPath(path);
+
+    // Rotating Time-Warp Vortex Portal ring at upper-right summit (380, 96).
+    const QPointF vortex(386.0, 102.0);
+    QRadialGradient vg(vortex, 34.0);
+    QColor v0 = portalCol;
+    v0.setAlphaF(0.32 + 0.42 * std::max(glow, pulse));
+    vg.setColorAt(0.0, v0);
+    vg.setColorAt(1.0, Qt::transparent);
+    p->setBrush(vg);
+    p->setPen(Qt::NoPen);
+    p->drawEllipse(vortex, 34.0, 34.0);
+
+    p->save();
+    p->translate(vortex);
+    p->rotate(m_backend->fluxPulse() * 57.3);
+    p->setPen(QPen(portalCol, 2.0, Qt::DashLine));
+    p->setBrush(Qt::NoBrush);
+    p->drawEllipse(QPointF(0, 0), 21.0, 21.0);
+    p->setPen(QPen(accent, 1.6, Qt::DotLine));
+    p->drawEllipse(QPointF(0, 0), 13.0, 13.0);
+    p->restore();
+
+    QFont vf("monospace");
+    vf.setPixelSize(8);
+    vf.setBold(true);
+    p->setFont(vf);
+    p->setPen(QColor("#FFFFFF"));
+    p->drawText(QRectF(vortex.x() - 24, vortex.y() - 7, 48, 14), Qt::AlignCenter,
+                m_backend->timeEra() == "1955" ? QStringLiteral("2085") : QStringLiteral("1955"));
+
+    // Entry chevron & label at right-center mouth (aimed from bottom-left flipper tip!).
+    QColor arrowCol = glow > 0.05 ? QColor("#FFFFFF") : portalCol;
+    arrowCol.setAlphaF(0.55 + 0.45 * pulse);
+    p->setBrush(arrowCol);
+    p->setPen(Qt::NoPen);
+    QPolygonF arrow;
+    arrow << QPointF(406.0, 348.0) << QPointF(394.0, 366.0) << QPointF(406.0, 362.0) << QPointF(418.0, 366.0);
+    p->drawPolygon(arrow);
+
+    QFont pf("monospace");
+    pf.setPixelSize(8);
+    pf.setBold(true);
+    p->setFont(pf);
+    p->setPen(arrowCol);
+    p->drawText(QRectF(362.0, 368.0, 92.0, 16.0), Qt::AlignCenter, QStringLiteral("TIME PORTAL"));
+    p->restore();
+}
+
 void PlayfieldItem::drawFlipper(QPainter *p, const Flipper &f, const QColor &accent) const {
     p->save();
     p->translate(f.pivot);
     p->rotate(f.angle * 180.0 / M_PI);
 
-    // Tapered capsule body from pivot (0,0) to tip (length, 0).
-    QPainterPath body;
-    body.moveTo(0.0, -f.baseRadius);
-    body.lineTo(f.length, -f.tipRadius);
-    body.arcTo(QRectF(f.length - f.tipRadius, -f.tipRadius, f.tipRadius * 2.0, f.tipRadius * 2.0), 90.0, -180.0);
-    body.lineTo(0.0, f.baseRadius);
-    body.arcTo(QRectF(-f.baseRadius, -f.baseRadius, f.baseRadius * 2.0, f.baseRadius * 2.0), -90.0, -180.0);
-    body.closeSubpath();
+    // Sleek conic pinball bat: wide circular hub tapering sharply to a pointed tip.
+    const double r0 = f.baseRadius;
+    const double r1 = f.tipRadius;
+    const double len = f.length;
 
-    // Accent rubber sleeve around metallic core.
-    p->setBrush(f.pressed ? accent.lighter(115) : accent);
-    p->setPen(QPen(QColor("#ffffff"), 1.2));
-    p->drawPath(body);
+    // Subtle drop shadow underneath flipper.
+    QPainterPath shadow;
+    shadow.moveTo(0.0, -r0);
+    shadow.lineTo(len, -r1);
+    shadow.arcTo(QRectF(len - r1, -r1, r1 * 2.0, r1 * 2.0), 90.0, -180.0);
+    shadow.lineTo(0.0, r0);
+    shadow.arcTo(QRectF(-r0, -r0, r0 * 2.0, r0 * 2.0), -90.0, -180.0);
+    shadow.closeSubpath();
 
-    // Inner brushed metal spine.
-    p->setPen(QPen(QColor("#141822"), f.tipRadius * 1.15, Qt::SolidLine, Qt::RoundCap));
-    p->drawLine(QPointF(2.0, 0.0), QPointF(f.length - 4.0, 0.0));
+    p->save();
+    p->translate(2.0, 3.0);
+    p->setBrush(QColor(0, 0, 0, 130));
+    p->setPen(Qt::NoPen);
+    p->drawPath(shadow);
+    p->restore();
 
-    // Pivot bolt.
-    p->setBrush(QColor("#e5ecf8"));
-    p->setPen(QPen(QColor("#11141d"), 1.5));
-    p->drawEllipse(QPointF(0.0, 0.0), 4.5, 4.5);
+    // Outer neon rubber band in live Omarchy accent.
+    QLinearGradient rubber(0, -r0, 0, r0);
+    rubber.setColorAt(0.0, f.pressed ? accent.lighter(130) : accent.lighter(112));
+    rubber.setColorAt(0.5, accent);
+    rubber.setColorAt(1.0, accent.darker(140));
+    p->setBrush(rubber);
+    p->setPen(QPen(QColor("#ffffff"), 1.3));
+    p->drawPath(shadow);
+
+    // Inner conic brushed-chrome core matching the exact taper.
+    const double ir0 = r0 * 0.68;
+    const double ir1 = r1 * 0.55;
+    QPainterPath core;
+    core.moveTo(0.0, -ir0);
+    core.lineTo(len - 2.0, -ir1);
+    core.arcTo(QRectF(len - 2.0 - ir1, -ir1, ir1 * 2.0, ir1 * 2.0), 90.0, -180.0);
+    core.lineTo(0.0, ir0);
+    core.arcTo(QRectF(-ir0, -ir0, ir0 * 2.0, ir0 * 2.0), -90.0, -180.0);
+    core.closeSubpath();
+
+    QLinearGradient chrome(0, -ir0, 0, ir0);
+    chrome.setColorAt(0.0, QColor("#2a3242"));
+    chrome.setColorAt(0.4, QColor("#121620"));
+    chrome.setColorAt(1.0, QColor("#090b10"));
+    p->setBrush(chrome);
+    p->setPen(Qt::NoPen);
+    p->drawPath(core);
+
+    // Machined metallic pivot bolt with specular glint.
+    QRadialGradient hub(-1.5, -1.5, 6.0);
+    hub.setColorAt(0.0, QColor("#ffffff"));
+    hub.setColorAt(0.6, QColor("#a8b6cc"));
+    hub.setColorAt(1.0, QColor("#3c4658"));
+    p->setBrush(hub);
+    p->setPen(QPen(QColor("#0a0c12"), 1.2));
+    p->drawEllipse(QPointF(0.0, 0.0), 5.5, 5.5);
 
     p->restore();
 }
@@ -620,8 +731,9 @@ void PlayfieldItem::paint(QPainter *p) {
             p->drawRoundedRect(QRectF(492.0, headY, 26.0, 9.0), 2.0, 2.0);
         }
 
-        // Elevated Cybertruck Steel Ramp (drawn over floor features, under elevated ramp balls).
+        // Elevated Cybertruck Steel Ramp (left) & Time Portal Ramp (right -> Era Warp!).
         drawRamp(p, accent, cyan);
+        drawPortalRamp(p, accent, cyan);
 
         // Balls on playfield (below ramp) first, then flippers, then elevated ramp balls.
         for (const auto &ball : phys.balls())

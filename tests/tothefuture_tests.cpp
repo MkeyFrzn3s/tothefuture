@@ -156,6 +156,108 @@ private slots:
         QVERIFY(phys.shakeY() < -5.0);
     }
 
+    void physicsKickbackClearsIntoCenterPlayfield() {
+        PinballPhysics phys;
+        phys.setKickbackLit(true);
+        PinballBall b;
+        b.id = 1;
+        b.x = 36.0;
+        b.y = 720.0;
+        b.vy = 220.0;
+        b.inPlungerLane = false;
+        phys.mutableBalls().append(b);
+
+        bool kicked = false;
+        double peakCenterX = 0.0;
+        double minY = 1000.0;
+        for (int i = 0; i < 45; ++i) {
+            for (const auto &ev : phys.step(1.0 / 60.0))
+                if (ev.type == PhysicsEventType::KickbackSaved)
+                    kicked = true;
+            if (!phys.balls().isEmpty()) {
+                peakCenterX = std::max(peakCenterX, phys.balls().first().x);
+                minY = std::min(minY, phys.balls().first().y);
+            }
+        }
+        QVERIFY(kicked);
+        // Must clear the outlane divider and drop targets cleanly into the center playfield!
+        QVERIFY2(peakCenterX > 110.0 && minY < 560.0,
+                 qPrintable(QString("Kickback blocked: peakX=%1 minY=%2").arg(peakCenterX).arg(minY)));
+    }
+
+    void physicsConicFlipperTipAimingChangesShotAngle() {
+        auto shootAtOffset = [](double offsetX, double offsetY) {
+            PinballPhysics phys;
+            PinballBall b;
+            b.id = 1;
+            b.x = 154.0 + offsetX;
+            b.y = 882.0 + offsetY;
+            b.vy = 40.0;
+            b.inPlungerLane = false;
+            phys.mutableBalls().append(b);
+            phys.setLeftFlipper(true);
+            for (int i = 0; i < 4; ++i)
+                phys.step(1.0 / 60.0);
+            return phys.balls().isEmpty() ? QPointF() : QPointF(phys.balls().first().vx, phys.balls().first().vy);
+        };
+
+        // Base hit (near pivot) shoots tighter/leftward; extremity tip hit angles sharply rightward!
+        const QPointF baseVel = shootAtOffset(18.0, -4.0);
+        const QPointF tipVel = shootAtOffset(66.0, 22.0);
+        QVERIFY(baseVel.y() < -300.0);
+        QVERIFY(tipVel.y() < -300.0);
+        QVERIFY2(tipVel.x() > baseVel.x() + 250.0,
+                 qPrintable(QString("Expected tip aim (%1) much further right than base (%2)").arg(tipVel.x()).arg(baseVel.x())));
+    }
+
+    void physicsInlaneSlidesSmoothlyWithoutSticking() {
+        PinballPhysics phys;
+        PinballBall b;
+        b.id = 1;
+        b.x = 72.0;
+        b.y = 795.0;
+        b.vx = 0.0;
+        b.vy = 140.0;
+        b.inPlungerLane = false;
+        phys.mutableBalls().append(b);
+
+        double maxSpeed = 0.0;
+        for (int i = 0; i < 60; ++i) {
+            phys.step(1.0 / 60.0);
+            if (!phys.balls().isEmpty())
+                maxSpeed = std::max(maxSpeed, std::hypot(phys.balls().first().vx, phys.balls().first().vy));
+        }
+        // Ball should accelerate briskly down the inlane & conic flipper (> 340 px/s).
+        QVERIFY2(maxSpeed > 340.0, qPrintable(QString("Inlane felt sticky: maxSpeed=%1").arg(maxSpeed)));
+    }
+
+    void physicsTimePortalRampWarpsEraAndFeedsUpperFlipper() {
+        QTemporaryDir dir;
+        Backend backend(dir.filePath("scores.json"), dir.path(), false);
+        backend.startGame();
+        QCOMPARE(backend.timeEra(), QString("1985"));
+
+        backend.mutablePhysics().clearBalls();
+        PinballBall b;
+        b.id = 1;
+        b.x = 406.0;
+        b.y = 376.0;
+        b.vx = 40.0;
+        b.vy = -520.0;
+        b.inPlungerLane = false;
+        backend.mutablePhysics().mutableBalls().append(b);
+
+        for (int i = 0; i < 90; ++i)
+            backend.stepSimulation(1.0 / 60.0);
+
+        // Should have warped from 1985 -> 1955 PAST, scored ramp + 3 vortex nodes, and exited near upper-right flipper!
+        QCOMPARE(backend.timeEra(), QString("1955"));
+        QVERIFY(backend.eraWarpActive());
+        QVERIFY(backend.score() >= 76000);
+        QVERIFY(!backend.physics().balls().isEmpty());
+        QVERIFY(backend.physics().balls().first().x > 380.0);
+    }
+
     void physicsBumperAndBallCollision() {
         PinballPhysics phys;
         const QPointF bCenter = phys.bumpers().first().center;

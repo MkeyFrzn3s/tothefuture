@@ -227,9 +227,31 @@ ApplicationWindow {
 
                         Item { Layout.fillWidth: true }
 
-                        // Live badges (Multiplier, Combo, Ball Save)
+                        // Live badges (Era, Multiplier, Bonus, Ball)
                         RowLayout {
                             spacing: 6
+
+                            Rectangle {
+                                radius: Math.min(4, theme.radius)
+                                color: "#1c2230"
+                                border.color: backend.timeEra === "2085" ? "#38E8FF"
+                                            : backend.timeEra === "1955" ? "#FF9500"
+                                                                         : theme.accent
+                                border.width: 1
+                                implicitWidth: eraText.implicitWidth + 12
+                                implicitHeight: 22
+                                Label {
+                                    id: eraText
+                                    anchors.centerIn: parent
+                                    text: backend.timeEra
+                                    font.family: "monospace"
+                                    font.pixelSize: 11
+                                    font.bold: true
+                                    color: backend.timeEra === "2085" ? "#38E8FF"
+                                         : backend.timeEra === "1955" ? "#FF9500"
+                                                                      : theme.accent
+                                }
+                            }
 
                             Rectangle {
                                 visible: backend.playfieldMultiplier > 1
@@ -473,14 +495,32 @@ ApplicationWindow {
                         ColumnLayout {
                             id: titleCol
                             anchors.fill: parent
-                            anchors.margins: 22
-                            spacing: 12
+                            anchors.margins: 20
+                            spacing: 10
+
+                            // Realistic Backglass Cover Artwork
+                            Rectangle {
+                                Layout.fillWidth: true
+                                implicitHeight: 175
+                                color: "#0a0c12"
+                                radius: Math.min(4, theme.radius)
+                                border.color: theme.accent
+                                border.width: 1
+                                clip: true
+
+                                Image {
+                                    anchors.fill: parent
+                                    source: "qrc:/art/backglass.jpg"
+                                    fillMode: Image.PreserveAspectCrop
+                                    smooth: true
+                                }
+                            }
 
                             Label {
                                 Layout.alignment: Qt.AlignHCenter
                                 text: backend.gameState === "gameover" ? qsTr("GAME OVER") : qsTr("TO THE FUTURE")
                                 font.family: "monospace"
-                                font.pixelSize: 28
+                                font.pixelSize: 26
                                 font.bold: true
                                 color: theme.accent
                             }

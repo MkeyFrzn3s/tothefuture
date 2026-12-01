@@ -25,7 +25,9 @@ struct PinballBall {
     double radius = TableMetrics::BallRadius;
     bool inPlungerLane = true;
     bool onRamp = false;
+    int rampId = 0; // 0 = Cybertruck Steel Ramp (left), 1 = Time Portal Ramp (right -> Era Warp!)
     double rampProgress = 0.0;
+    int rampNodesAwarded = 0;
     bool lockedInSaucer = false;
     double saucerTimer = 0.0;
     double stuckTimer = 0.0;
@@ -117,6 +119,8 @@ enum class PhysicsEventType {
     StandupTargetHit,
     LeftOrbitPass,
     CybertruckRampShot,
+    TimePortalRampShot,
+    TimeWarpNodeHit,
     ClockTowerSaucer,
     KickbackSaved,
     WallHit,
@@ -169,6 +173,7 @@ public:
     const QVector<RolloverLane> &rollovers() const { return m_rollovers; }
     const QVector<SparkParticle> &sparks() const { return m_sparks; }
     const QVector<QPointF> &rampPath() const { return m_rampPath; }
+    const QVector<QPointF> &portalRampPath() const { return m_portalRampPath; }
 
     double plungerPull() const { return m_plungerPull; }
     bool hasBallInPlunger() const;
@@ -176,6 +181,7 @@ public:
     double saucerRadius() const { return m_saucerRadius; }
     double saucerGlow() const { return m_saucerGlow; }
     double rampGlow() const { return m_rampGlow; }
+    double portalRampGlow() const { return m_portalRampGlow; }
     double kickbackFlash() const { return m_kickbackFlash; }
     double leftSlingshotFlash() const { return m_slingFlash[0]; }
     double rightSlingshotFlash() const { return m_slingFlash[1]; }
@@ -193,7 +199,7 @@ private:
 
     void stepFlippers(double dt);
     void stepBallPhysics(PinballBall &ball, double dt, QVector<PhysicsEvent> &events);
-    void resolveWallCollision(PinballBall &ball, const WallSegment &wall, QVector<PhysicsEvent> &events);
+    void resolveWallCollision(PinballBall &ball, const WallSegment &wall, double dt, QVector<PhysicsEvent> &events);
     void resolveFlipperCollision(PinballBall &ball, const Flipper &flipper, QVector<PhysicsEvent> &events);
     void resolveBallCollisions();
 
@@ -206,12 +212,15 @@ private:
     QVector<RolloverLane> m_rollovers;
     QVector<SparkParticle> m_sparks;
     QVector<QPointF> m_rampPath;
+    QVector<QPointF> m_portalRampPath;
 
     QPointF m_saucerCenter{114.0, 246.0};
     double m_saucerRadius = 18.0;
     double m_saucerCooldown = 0.0;
     double m_saucerGlow = 0.0;
     double m_rampGlow = 0.0;
+    double m_portalRampGlow = 0.0;
+    double m_portalCooldown = 0.0;
     double m_orbitCooldown = 0.0;
     double m_dropBankResetTimer = 0.0;
 

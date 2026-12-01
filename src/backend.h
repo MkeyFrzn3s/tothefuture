@@ -32,6 +32,8 @@ class Backend : public QObject {
     Q_PROPERTY(int storyTarget READ storyTarget NOTIFY hudChanged)
     Q_PROPERTY(QString storyTitle READ storyTitle NOTIFY hudChanged)
     Q_PROPERTY(QString storyObjective READ storyObjective NOTIFY hudChanged)
+    Q_PROPERTY(QString timeEra READ timeEra NOTIFY hudChanged)
+    Q_PROPERTY(bool eraWarpActive READ eraWarpActive NOTIFY hudChanged)
     Q_PROPERTY(int ballsInPlay READ ballsInPlay NOTIFY hudChanged)
     Q_PROPERTY(bool multiballActive READ multiballActive NOTIFY hudChanged)
     Q_PROPERTY(bool ballSaveActive READ ballSaveActive NOTIFY hudChanged)
@@ -73,6 +75,8 @@ public:
     int storyTarget() const;
     QString storyTitle() const;
     QString storyObjective() const;
+    QString timeEra() const { return m_timeEra; }
+    bool eraWarpActive() const { return m_eraWarpTimer > 0.0; }
     int ballsInPlay() const { return m_physics.balls().size(); }
     bool multiballActive() const { return m_multiballActive; }
     bool ballSaveActive() const { return m_ballSaveTimer > 0.0; }
@@ -172,6 +176,8 @@ private:
     int m_storyChapter = 1; // 1..5
     int m_storyLoop = 1;
     int m_storyProgress = 0;
+    QString m_timeEra = "1985";
+    double m_eraWarpTimer = 0.0;
     int m_chapter2DropCount = 0;
     int m_chapter2BumperCount = 0;
     bool m_multiballActive = false;

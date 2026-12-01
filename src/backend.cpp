@@ -71,6 +71,8 @@ void Backend::startGame() {
     m_storyChapter = 1;
     m_storyLoop = 1;
     m_storyProgress = 0;
+    m_timeEra = "1985";
+    m_eraWarpTimer = 0.0;
     m_chapter2DropCount = 0;
     m_chapter2BumperCount = 0;
     m_multiballActive = false;
@@ -289,6 +291,7 @@ void Backend::completeCurrentChapter() {
         awardPoints(100000, false);
         m_storyChapter = 2;
         m_storyProgress = 0;
+        m_timeEra = "1955";
         m_chapter2DropCount = 0;
         m_chapter2BumperCount = 0;
         showBanner(tr("TIME JUMP TO 1955!"), tr("Chapter 1 Complete • +100,000"), 3.0);
@@ -322,10 +325,12 @@ void Backend::completeCurrentChapter() {
         m_storyLoop++;
         m_storyChapter = 1;
         m_storyProgress = 0;
+        m_timeEra = "2085";
+        m_eraWarpTimer = 18.0;
         m_playfieldMultiplier = std::min(6, m_storyLoop);
         m_lightningFlash = 1.0;
         m_audio.playSfx(SoundEffect::Lightning, 1.0f);
-        showBanner(tr("BACK TO THE PRESENT!"),
+        showBanner(tr("BACK TO THE FUTURE — 2085!"),
                    tr("Loop %1 • +%2 Super Jackpot").arg(m_storyLoop).arg(superJackpot), 3.6);
         break;
     }
@@ -473,6 +478,45 @@ void Backend::handlePhysicsEvent(const PhysicsEvent &ev) {
         break;
     }
 
+    case PhysicsEventType::TimePortalRampShot: {
+        m_comboCount = std::min(5, m_comboCount + 1);
+        m_comboTimer = 7.0;
+        m_eraWarpTimer = 15.0;
+        m_timeJumpFlash = 0.95;
+        boostSpeed(32.0);
+
+        // Toggle between 1955 PAST (Chapters 1-2) and 2085 FUTURE (Chapters 3-5)
+        // to visually warp the table and connect the ramp straight to the story!
+        const bool toFuture = (m_storyChapter >= 3) || (m_timeEra == "1955");
+        m_timeEra = toFuture ? "2085" : "1955";
+        m_audio.playSfx(SoundEffect::RampShot, 0.95f, toFuture ? 1.18f : 0.88f);
+        m_gamepad.rumble(0.75f, 0.92f, 260);
+
+        if (m_storyChapter == 5 && m_multiballActive) {
+            const long long jackpot = 750000LL * m_storyLoop;
+            awardPoints(jackpot, false);
+            m_lightningFlash = 1.0;
+            m_audio.playSfx(SoundEffect::Lightning, 1.0f);
+            m_gamepad.rumble(1.0f, 1.0f, 420);
+            showBanner(tr("TIME PORTAL SUPER JACKPOT!"), tr("+%1 • Era %2").arg(jackpot).arg(m_timeEra), 2.6);
+            advanceStoryProgress(1);
+        } else {
+            const long long pts = 40000LL * m_comboCount;
+            awardPoints(pts);
+            showBanner(toFuture ? tr("WARPED TO 2085 FUTURE!") : tr("WARPED TO 1955 PAST!"),
+                       tr("+%1 • Ready Upper Flipper Combo!").arg(pts), 2.4);
+            if (m_storyChapter == 1 || m_storyChapter == 3)
+                advanceStoryProgress(1);
+        }
+        break;
+    }
+
+    case PhysicsEventType::TimeWarpNodeHit:
+        awardPoints(12000);
+        m_audio.playSfx(SoundEffect::Rollover, 0.82f, 1.05f + 0.16f * ev.elementId);
+        m_gamepad.rumble(0.25f, 0.55f, 55);
+        break;
+
     case PhysicsEventType::ClockTowerSaucer:
         m_audio.playSfx(SoundEffect::SaucerLock, 0.9f);
         m_gamepad.rumble(0.55f, 0.60f, 180);
@@ -611,6 +655,8 @@ void Backend::stepSimulation(double dt) {
     // Decay timers.
     if (m_ballSaveTimer > 0.0)
         m_ballSaveTimer = std::max(0.0, m_ballSaveTimer - clampedDt);
+    if (m_eraWarpTimer > 0.0)
+        m_eraWarpTimer = std::max(0.0, m_eraWarpTimer - clampedDt);
     if (m_skillShotTimer > 0.0)
         m_skillShotTimer = std::max(0.0, m_skillShotTimer - clampedDt);
     if (m_comboTimer > 0.0) {

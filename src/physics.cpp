@@ -5,10 +5,10 @@
 #include <cmath>
 
 namespace {
-constexpr double Gravity = 760.0;
-constexpr double MaxBallSpeed = 1650.0;
-constexpr double FlipperUpSpeed = 24.0;   // rad/s snappy solenoid actuation
-constexpr double FlipperDownSpeed = 15.0; // rad/s return spring
+constexpr double Gravity = 840.0;
+constexpr double MaxBallSpeed = 1720.0;
+constexpr double FlipperUpSpeed = 26.5;   // rad/s snappy solenoid actuation
+constexpr double FlipperDownSpeed = 16.5; // rad/s return spring
 constexpr int SubSteps = 8;
 constexpr double Pi = 3.14159265358979323846;
 
@@ -155,20 +155,36 @@ void PinballPhysics::buildGeometry() {
         {72.0, 710.0},
     };
 
+    // Second elevated ramp: Time Portal Ramp (right-center shot from bottom-left
+    // flipper tip!) — warps the ball up into the Past/Future Time-Warp vortex
+    // area at top-right, triggers 3 Era Energy Nodes, and feeds directly onto
+    // the upper-right flipper for instant cross-table Cybertruck Ramp combos!
+    m_portalRampPath = {
+        {402.0, 354.0},
+        {438.0, 282.0},
+        {454.0, 204.0},
+        {424.0, 116.0},
+        {368.0, 62.0},
+        {314.0, 74.0},
+        {374.0, 128.0},
+        {436.0, 206.0},
+        {466.0, 304.0},
+        {466.0, 378.0},
+    };
+
     // Upper-right flipper feed guide (channels balls cleanly onto the upper flipper
     // with zero dead pockets behind the pivot).
     m_walls.append({{486.0, 346.0}, {468.0, 428.0}, 0.45});
     m_walls.append({{468.0, 428.0}, {452.0, 466.0}, 0.42});
     m_walls.append({{452.0, 476.0}, {486.0, 514.0}, 0.50});
 
-    // Left 3-target Flux Drop Bank ("1", "9", "5") along mid-left wall.
+    // Left 3-target Flux Drop Bank ("1", "9", "5") tucked neatly along the left
+    // wall so the Left Outlane Kickback has a completely unobstructed launch lane!
     m_dropTargets = {
-        {0, "1", {30.0, 462.0}, {38.0, 496.0}, false, 0.0},
-        {1, "9", {40.0, 504.0}, {48.0, 538.0}, false, 0.0},
-        {2, "5", {50.0, 546.0}, {58.0, 580.0}, false, 0.0},
+        {0, "1", {24.0, 462.0}, {24.0, 494.0}, false, 0.0},
+        {1, "9", {24.0, 502.0}, {24.0, 534.0}, false, 0.0},
+        {2, "5", {24.0, 542.0}, {24.0, 574.0}, false, 0.0},
     };
-    // Backstop behind drop targets so dropped targets reveal the cabinet wall cleanly.
-    m_walls.append({{18.0, 452.0}, {52.0, 592.0}, 0.52});
 
     // Right standup targets ("Bully Targets") below the upper flipper.
     m_standupTargets = {
@@ -176,19 +192,21 @@ void PinballPhysics::buildGeometry() {
         {1, "B2", {476.0, 600.0}, {476.0, 640.0}, 0.0, 0.0},
     };
 
-    // Outlane / Inlane dividers (symmetric around playfield center x = 252).
-    m_walls.append({{54.0, 686.0}, {54.0, 804.0}, 0.45});
-    m_walls.append({{450.0, 686.0}, {450.0, 804.0}, 0.45});
+    // Outlane / Inlane dividers (left divider starts slightly lower so the Flux
+    // Kickback shoots cleanly diagonally into the center playfield).
+    m_walls.append({{54.0, 736.0}, {54.0, 804.0}, 0.45});
+    m_walls.append({{450.0, 694.0}, {450.0, 804.0}, 0.45});
 
-    // Inlane guide rails feeding smoothly into bottom flipper pivots.
-    m_walls.append({{54.0, 804.0}, {154.0, 882.0}, 0.35});
-    m_walls.append({{450.0, 804.0}, {350.0, 882.0}, 0.35});
+    // Inlane guide rails meet the top surface of the conic flipper hubs cleanly
+    // with zero step/lip so balls glide fast and smoothly right onto the blades.
+    m_walls.append({{54.0, 793.0}, {148.0, 869.0}, 0.44});
+    m_walls.append({{450.0, 793.0}, {356.0, 869.0}, 0.44});
 
     // Lower apron walls guiding outlane drains cleanly into the trough.
-    m_walls.append({{18.0, 842.0}, {162.0, 938.0}, 0.35});
-    m_walls.append({{162.0, 938.0}, {190.0, 996.0}, 0.35});
-    m_walls.append({{486.0, 842.0}, {342.0, 938.0}, 0.35});
-    m_walls.append({{342.0, 938.0}, {314.0, 996.0}, 0.35});
+    m_walls.append({{18.0, 842.0}, {162.0, 938.0}, 0.42});
+    m_walls.append({{162.0, 938.0}, {190.0, 996.0}, 0.42});
+    m_walls.append({{486.0, 842.0}, {342.0, 938.0}, 0.42});
+    m_walls.append({{342.0, 938.0}, {314.0, 996.0}, 0.42});
 
     // Left Slingshot triangle (diagonal face is active kicker).
     m_walls.append({{92.0, 694.0}, {92.0, 786.0}, 0.55});
@@ -200,30 +218,35 @@ void PinballPhysics::buildGeometry() {
     m_walls.append({{412.0, 786.0}, {356.0, 822.0}, 0.55});
     m_walls.append({{412.0, 694.0}, {356.0, 822.0}, 0.85, true, 1});
 
-    // Flippers:
-    // 0: Bottom-Left, 1: Bottom-Right, 2: Extra Upper-Right (shoots Cybertruck Ramp & Clock Tower).
+    // Conic Pinball Flippers (rounded hub tapering sharply to a pointed tip
+    // for authentic directional aiming when letting the ball roll to the extremity):
+    // 0: Bottom-Left, 1: Bottom-Right, 2: Extra Upper-Right.
     Flipper left;
     left.id = 0;
     left.pivot = {154.0, 882.0};
-    left.length = 78.0;
-    left.restAngle = degToRad(27.0);
-    left.activeAngle = degToRad(-28.0);
+    left.length = 80.0;
+    left.baseRadius = 13.0;
+    left.tipRadius = 4.8;
+    left.restAngle = degToRad(29.5);
+    left.activeAngle = degToRad(-30.0);
     left.angle = left.restAngle;
 
     Flipper right;
     right.id = 1;
     right.pivot = {350.0, 882.0};
-    right.length = 78.0;
-    right.restAngle = degToRad(153.0);
-    right.activeAngle = degToRad(208.0);
+    right.length = 80.0;
+    right.baseRadius = 13.0;
+    right.tipRadius = 4.8;
+    right.restAngle = degToRad(150.5);
+    right.activeAngle = degToRad(210.0);
     right.angle = right.restAngle;
 
     Flipper upper;
     upper.id = 2;
     upper.pivot = {452.0, 466.0};
-    upper.length = 64.0;
-    upper.baseRadius = 9.0;
-    upper.tipRadius = 6.5;
+    upper.length = 66.0;
+    upper.baseRadius = 11.5;
+    upper.tipRadius = 4.5;
     upper.restAngle = degToRad(150.0);
     upper.activeAngle = degToRad(204.0);
     upper.angle = upper.restAngle;
@@ -248,6 +271,8 @@ void PinballPhysics::resetTable() {
     m_saucerCooldown = 0.0;
     m_saucerGlow = 0.0;
     m_rampGlow = 0.0;
+    m_portalRampGlow = 0.0;
+    m_portalCooldown = 0.0;
     m_orbitCooldown = 0.0;
     m_dropBankResetTimer = 0.0;
     m_slingFlash[0] = m_slingFlash[1] = 0.0;
@@ -461,7 +486,8 @@ void PinballPhysics::stepFlippers(double dt) {
     }
 }
 
-void PinballPhysics::resolveWallCollision(PinballBall &ball, const WallSegment &wall, QVector<PhysicsEvent> &events) {
+void PinballPhysics::resolveWallCollision(PinballBall &ball, const WallSegment &wall, double dt,
+                                          QVector<PhysicsEvent> &events) {
     const double abx = wall.b.x() - wall.a.x();
     const double aby = wall.b.y() - wall.a.y();
     const double lenSq = abx * abx + aby * aby;
@@ -498,7 +524,7 @@ void PinballPhysics::resolveWallCollision(PinballBall &ball, const WallSegment &
         const double impactSpeed = -vn;
         if (wall.isSlingshot && impactSpeed > 95.0) {
             // Active slingshot rubber fires the ball briskly across the lower playfield.
-            const double kick = std::max(560.0, impactSpeed * 1.35);
+            const double kick = std::max(580.0, impactSpeed * 1.35);
             ball.vx += nx * (impactSpeed + kick);
             ball.vy += ny * (impactSpeed + kick) - 65.0;
             if (wall.slingshotId >= 0 && wall.slingshotId < 2)
@@ -508,12 +534,14 @@ void PinballPhysics::resolveWallCollision(PinballBall &ball, const WallSegment &
         } else {
             ball.vx -= (1.0 + wall.restitution) * vn * nx;
             ball.vy -= (1.0 + wall.restitution) * vn * ny;
-            // Subtle tangential damping mimics steel-on-rubber/wood rolling friction.
+            // Time-scaled low rolling friction keeps inlanes and rails silky fast
+            // instead of feeling sticky at 480 Hz sub-stepping.
             const double tx = -ny;
             const double ty = nx;
             const double vt = ball.vx * tx + ball.vy * ty;
-            ball.vx -= vt * 0.015 * tx;
-            ball.vy -= vt * 0.015 * ty;
+            const double friction = std::min(0.06, 0.25 * dt);
+            ball.vx -= vt * friction * tx;
+            ball.vy -= vt * friction * ty;
             // Prevent balls from ever balancing dead-center atop a vertical post tip.
             if (std::abs(nx) < 0.06 && ny < -0.94 && std::abs(ball.vx) < 28.0)
                 ball.vx += (ball.x >= cx ? 38.0 : -38.0);
@@ -550,7 +578,7 @@ void PinballPhysics::resolveFlipperCollision(PinballBall &ball, const Flipper &f
     ball.x += nx * (minDist - dist);
     ball.y += ny * (minDist - dist);
 
-    // Compute exact surface velocity of the rotating flipper blade at contact point.
+    // Compute exact surface velocity of the rotating conic flipper blade.
     const double rx = cx - flipper.pivot.x();
     const double ry = cy - flipper.pivot.y();
     const double surfVx = -flipper.angularVelocity * ry;
@@ -561,21 +589,43 @@ void PinballPhysics::resolveFlipperCollision(PinballBall &ball, const Flipper &f
     const double relVn = relVx * nx + relVy * ny;
 
     if (relVn < 0.0) {
-        // Higher restitution when actively swinging upward; softer dead-bounce when resting for cradling.
         const bool swingingUp = (flipper.id == 0 && flipper.angularVelocity < -1.0) ||
                                 (flipper.id != 0 && flipper.angularVelocity > 1.0);
-        const double restitution = swingingUp ? 0.58 : 0.34;
-        const double impulse = -(1.0 + restitution) * relVn;
-        ball.vx += impulse * nx;
-        ball.vy += impulse * ny;
 
         if (swingingUp) {
-            // Extra tip-leverage kick mimics real solenoid coil snap along the blade.
-            const double leverage = 0.45 + 0.75 * t;
-            ball.vx += surfVx * 0.38 * leverage;
-            ball.vy += surfVy * 0.38 * leverage;
+            // Real pinball aiming: letting the ball roll out to the conic tip (t -> 1)
+            // sharply angles the shot toward the opposite upper side / ramps, while
+            // hitting near the base (t -> 0) fires tighter up the near side.
+            double shotDeg = -90.0;
+            if (flipper.id == 0)
+                shotDeg = -104.0 + 60.0 * t; // base: up-left (-104), tip: up-right (-44 -> Time Portal Ramp!)
+            else if (flipper.id == 1)
+                shotDeg = -76.0 - 60.0 * t;  // base: up-right (-76), tip: up-left (-136 -> Left Orbit!)
+            else
+                shotDeg = -132.0 - 44.0 * t; // upper-right: base -> Clock Lock, tip -> Cybertruck Ramp!
+
+            const double shotRad = degToRad(shotDeg);
+            const double powerScale = qBound(0.42, std::abs(flipper.angularVelocity) / FlipperUpSpeed, 1.25);
+            const double leverage = 0.68 + 0.56 * t;
+            const double speed = (780.0 + 440.0 * leverage) * powerScale;
+
+            // Blend 76% precision conic-tip aim with 24% raw reflected physics for organic feel.
+            const double rawImpulse = -1.55 * relVn;
+            const double physVx = ball.vx + rawImpulse * nx + surfVx * 0.25;
+            const double physVy = ball.vy + rawImpulse * ny + surfVy * 0.25;
+
+            ball.vx = std::cos(shotRad) * speed * 0.76 + physVx * 0.24;
+            ball.vy = std::sin(shotRad) * speed * 0.76 + physVy * 0.24;
+
             emitSparks(cx, cy, 8, 220.0, true);
             events.append({PhysicsEventType::FlipperHit, flipper.id, cx, cy, std::hypot(ball.vx, ball.vy)});
+        } else {
+            // Resting / lowering flipper: smooth low-friction roll down the conic blade
+            // toward the tip with a gentle bounce for cradling.
+            const double restitution = 0.30;
+            const double impulse = -(1.0 + restitution) * relVn;
+            ball.vx += impulse * nx;
+            ball.vy += impulse * ny;
         }
     }
 }
@@ -619,21 +669,48 @@ void PinballPhysics::resolveBallCollisions() {
 }
 
 void PinballPhysics::stepBallPhysics(PinballBall &ball, double dt, QVector<PhysicsEvent> &events) {
-    // 1. Guided Cybertruck Steel Ramp animation (elevated above playfield obstacles).
+    // 1. Elevated ramp animations:
+    //    rampId 0 = Cybertruck Steel Ramp (left -> left inlane)
+    //    rampId 1 = Time Portal Ramp (right -> Past/Future Era Warp Vortex -> upper-right flipper!)
     if (ball.onRamp) {
-        ball.rampProgress += dt * 1.15;
-        const QPointF p = samplePolyline(m_rampPath, ball.rampProgress);
+        const auto &path = (ball.rampId == 1) ? m_portalRampPath : m_rampPath;
+        const double speed = (ball.rampId == 1) ? 0.92 : 1.15;
+        ball.rampProgress += dt * speed;
+        const QPointF p = samplePolyline(path, ball.rampProgress);
         ball.vx = (p.x() - ball.x) / std::max(dt, 1e-5);
         ball.vy = (p.y() - ball.y) / std::max(dt, 1e-5);
         ball.x = p.x();
         ball.y = p.y();
+
+        // Trigger 3 rapid Era Energy Nodes as the ball loops through the Time-Warp Vortex!
+        if (ball.rampId == 1) {
+            const int nodeStage = ball.rampProgress >= 0.68 ? 3 : (ball.rampProgress >= 0.48 ? 2 : (ball.rampProgress >= 0.28 ? 1 : 0));
+            if (nodeStage > ball.rampNodesAwarded) {
+                ball.rampNodesAwarded = nodeStage;
+                m_portalRampGlow = 1.0;
+                emitSparks(ball.x, ball.y, 12, 280.0, true);
+                events.append({PhysicsEventType::TimeWarpNodeHit, nodeStage - 1, ball.x, ball.y, 700.0});
+            }
+        }
+
         if (ball.rampProgress >= 1.0) {
+            const int finishedRamp = ball.rampId;
             ball.onRamp = false;
             ball.rampProgress = 0.0;
-            ball.x = 72.0;
-            ball.y = 716.0;
-            ball.vx = 0.0;
-            ball.vy = 320.0;
+            ball.rampNodesAwarded = 0;
+            if (finishedRamp == 1) {
+                // Drop cleanly onto the upper-right flipper feed rail for instant cross-combos!
+                ball.x = 466.0;
+                ball.y = 378.0;
+                ball.vx = -22.0;
+                ball.vy = 240.0;
+                m_portalCooldown = 1.2;
+            } else {
+                ball.x = 72.0;
+                ball.y = 716.0;
+                ball.vx = 0.0;
+                ball.vy = 340.0;
+            }
             emitSparks(ball.x, ball.y, 12, 220.0, true);
         }
         return;
@@ -656,9 +733,9 @@ void PinballPhysics::stepBallPhysics(PinballBall &ball, double dt, QVector<Physi
         return;
     }
 
-    // 3. Standard gravity + gentle air drag.
+    // 3. Standard gravity + light waxed-playfield drag (keeps rolling crisp & never sticky).
     ball.vy += Gravity * dt;
-    const double drag = std::pow(0.996, dt * 60.0);
+    const double drag = std::pow(0.9991, dt * 60.0);
     ball.vx *= drag;
     ball.vy *= drag;
 
@@ -688,7 +765,7 @@ void PinballPhysics::stepBallPhysics(PinballBall &ball, double dt, QVector<Physi
 
     // 5. Static walls & slingshots.
     for (const auto &wall : m_walls)
-        resolveWallCollision(ball, wall, events);
+        resolveWallCollision(ball, wall, dt, events);
 
     // 6. Flippers (bottom-left, bottom-right, extra upper-right).
     for (const auto &flipper : m_flippers)
@@ -813,10 +890,26 @@ void PinballPhysics::stepBallPhysics(PinballBall &ball, double dt, QVector<Physi
     if (ball.x > 30.0 && ball.x < 108.0 && ball.y > 344.0 && ball.y < 412.0 &&
         (ball.vx < -115.0 || ball.x < 54.0)) {
         ball.onRamp = true;
+        ball.rampId = 0;
         ball.rampProgress = 0.0;
+        ball.rampNodesAwarded = 0;
         m_rampGlow = 1.0;
         emitSparks(ball.x, ball.y, 18, 340.0, true);
         events.append({PhysicsEventType::CybertruckRampShot, 0, ball.x, ball.y, std::hypot(ball.vx, ball.vy)});
+        return;
+    }
+
+    // 12b. Time Portal Ramp entrance (right-center shot from bottom-left flipper tip!).
+    // Sends the ball into the Past/Future Time-Warp Era Zone and drops onto Upper-Right Flipper!
+    if (m_portalCooldown <= 0.0 && ball.x > 376.0 && ball.x < 438.0 && ball.y > 326.0 && ball.y < 386.0 &&
+        ball.vy < -175.0) {
+        ball.onRamp = true;
+        ball.rampId = 1;
+        ball.rampProgress = 0.0;
+        ball.rampNodesAwarded = 0;
+        m_portalRampGlow = 1.0;
+        emitSparks(ball.x, ball.y, 20, 360.0, false);
+        events.append({PhysicsEventType::TimePortalRampShot, 1, ball.x, ball.y, std::hypot(ball.vx, ball.vy)});
         return;
     }
 
@@ -834,14 +927,17 @@ void PinballPhysics::stepBallPhysics(PinballBall &ball, double dt, QVector<Physi
         }
     }
 
-    // 14. Left Outlane Flux Kickback!
-    if (m_kickbackLit && ball.x < 52.0 && ball.y > 768.0 && ball.y < 824.0 && ball.vy > 0.0) {
-        ball.vy = -1020.0;
-        ball.vx = 45.0;
+    // 14. Left Outlane Flux Kickback — fires cleanly diagonally up-right past the
+    // outlane divider and drop targets directly into the center playfield!
+    if (m_kickbackLit && ball.x < 52.0 && ball.y > 746.0 && ball.y < 818.0 && ball.vy > 0.0) {
+        ball.x = 36.0;
+        ball.y = 748.0;
+        ball.vy = -1090.0;
+        ball.vx = 255.0;
         m_kickbackLit = false;
         m_kickbackFlash = 1.0;
-        emitSparks(36.0, 795.0, 18, 360.0, true);
-        events.append({PhysicsEventType::KickbackSaved, 0, 36.0, 795.0, 1020.0});
+        emitSparks(36.0, 760.0, 18, 360.0, true);
+        events.append({PhysicsEventType::KickbackSaved, 0, 36.0, 760.0, 1120.0});
     }
 }
 
@@ -872,6 +968,8 @@ QVector<PhysicsEvent> PinballPhysics::step(double dt) {
     m_saucerCooldown = std::max(0.0, m_saucerCooldown - clampedDt);
     m_saucerGlow = std::max(0.0, m_saucerGlow - clampedDt * 1.6);
     m_rampGlow = std::max(0.0, m_rampGlow - clampedDt * 1.4);
+    m_portalRampGlow = std::max(0.0, m_portalRampGlow - clampedDt * 1.3);
+    m_portalCooldown = std::max(0.0, m_portalCooldown - clampedDt);
     m_orbitCooldown = std::max(0.0, m_orbitCooldown - clampedDt);
     m_kickbackFlash = std::max(0.0, m_kickbackFlash - clampedDt * 2.2);
     m_slingFlash[0] = std::max(0.0, m_slingFlash[0] - flashDecay);

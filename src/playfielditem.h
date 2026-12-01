@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QColor>
+#include <QImage>
 #include <QQuickPaintedItem>
 
 class Backend;
@@ -38,6 +39,7 @@ private:
     void drawCybertruckArt(QPainter *p, const QColor &accent, const QColor &cyan, int speedMph) const;
     void drawFluxCore(QPainter *p, const QColor &accent, const QColor &cyan) const;
     void drawRamp(QPainter *p, const QColor &accent, const QColor &cyan) const;
+    void drawPortalRamp(QPainter *p, const QColor &accent, const QColor &cyan) const;
     void drawFlipper(QPainter *p, const struct Flipper &f, const QColor &accent) const;
     void drawBall(QPainter *p, const struct PinballBall &b, const QColor &accent) const;
     void drawLightningOverlay(QPainter *p, const QColor &accent, const QColor &cyan) const;
@@ -45,4 +47,5 @@ private:
     Backend *m_backend = nullptr;
     QColor m_accent{"#FFD60A"};
     int m_cornerRadius = 0;
+    QImage m_bgArt;
 };
