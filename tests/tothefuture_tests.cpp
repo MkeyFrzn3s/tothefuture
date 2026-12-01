@@ -347,6 +347,33 @@ private slots:
         QVERIFY(backend.score() > 2500000);
     }
 
+    void extraBallsAreStrictlyCappedAndGameEndsCleanly() {
+        QTemporaryDir dir;
+        Backend backend(dir.filePath("scores.json"), dir.path(), false);
+        backend.startGame();
+
+        // Trigger massive scoring across dozens of hits & jackpots: extra balls must never spiral.
+        for (int i = 0; i < 40; ++i)
+            backend.handlePhysicsEvent({PhysicsEventType::CybertruckRampShot, 0, 90, 378, 650});
+        QVERIFY2(backend.extraBalls() <= 2,
+                 qPrintable(QString("Too many stacked extra balls: %1").arg(backend.extraBalls())));
+
+        // Drain every ball (max 3 standard + at most 3 earned extra balls = 6 total turns).
+        int turns = 0;
+        while (backend.gameState() == "playing" && turns < 12) {
+            // Clear any active balls & fire BallDrained past the ball-save window.
+            backend.mutablePhysics().clearBalls();
+            backend.handlePhysicsEvent({PhysicsEventType::BallDrained, 1, 252, 990, 0});
+            // Advance 2.0s to pass the 1.5s end-of-ball delay.
+            for (int f = 0; f < 50; ++f)
+                backend.stepSimulation(0.04);
+            turns++;
+        }
+        QVERIFY2(backend.gameState() == "initials" || backend.gameState() == "gameover",
+                 qPrintable(QString("Game never ended after %1 turns; state=%2").arg(turns).arg(backend.gameState())));
+        QVERIFY(turns <= 7);
+    }
+
     void nudgeAndTiltLocksFlippers() {
         QTemporaryDir dir;
         Backend backend(dir.filePath("scores.json"), dir.path(), false);

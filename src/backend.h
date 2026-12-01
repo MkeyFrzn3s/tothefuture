@@ -143,6 +143,7 @@ private:
     void onTick();
     void pollGamepad();
     void awardPoints(long long basePoints, bool applyPlayfieldMult = true);
+    bool grantExtraBall();
     void showBanner(const QString &title, const QString &subtitle, double seconds = 2.4);
     void boostSpeed(double deltaMph);
     void advanceStoryProgress(int amount = 1);
@@ -163,9 +164,10 @@ private:
     QString m_gameState = "attract";
     long long m_score = 0;
     long long m_ballBonus = 0;
-    long long m_nextExtraBallScore = 500000;
+    long long m_nextExtraBallScore = 1000000;
     int m_ball = 1;
     int m_extraBalls = 0;
+    int m_extraBallsEarned = 0;
     int m_bonusMultiplier = 1;
     int m_playfieldMultiplier = 1;
     int m_comboCount = 0;

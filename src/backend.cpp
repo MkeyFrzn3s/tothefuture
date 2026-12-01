@@ -58,9 +58,10 @@ void Backend::startGame() {
     m_physics.resetTable();
     m_score = 0;
     m_ballBonus = 0;
-    m_nextExtraBallScore = 500000;
+    m_nextExtraBallScore = 1000000;
     m_ball = 1;
     m_extraBalls = 0;
+    m_extraBallsEarned = 0;
     m_bonusMultiplier = 1;
     m_playfieldMultiplier = 1;
     m_comboCount = 0;
@@ -240,6 +241,18 @@ void Backend::refreshTranslations() {
     emit bannerChanged();
 }
 
+bool Backend::grantExtraBall() {
+    // Arcade-accurate cap: at most 3 extra balls earned per game and 2 stacked,
+    // preventing runaway extra-ball loops on high-scoring multiball runs.
+    static constexpr int MaxExtraBallsPerGame = 3;
+    static constexpr int MaxStackedExtraBalls = 2;
+    if (m_extraBallsEarned >= MaxExtraBallsPerGame || m_extraBalls >= MaxStackedExtraBalls)
+        return false;
+    m_extraBalls++;
+    m_extraBallsEarned++;
+    return true;
+}
+
 void Backend::awardPoints(long long basePoints, bool applyPlayfieldMult) {
     if (m_tilted)
         return;
@@ -249,10 +262,14 @@ void Backend::awardPoints(long long basePoints, bool applyPlayfieldMult) {
     m_ballBonus += std::max(250LL, basePoints / 5);
 
     if (m_score >= m_nextExtraBallScore) {
-        m_extraBalls++;
-        m_nextExtraBallScore += 750000;
-        m_audio.playSfx(SoundEffect::ChapterComplete, 0.85f, 1.1f);
-        showBanner(tr("EXTRA BALL AWARDED!"), tr("Score milestone reached"), 2.4);
+        // Advance past the current score exponentially so one huge jackpot
+        // can never re-trigger extra balls on every subsequent bumper hit.
+        while (m_score >= m_nextExtraBallScore)
+            m_nextExtraBallScore *= 2;
+        if (grantExtraBall()) {
+            m_audio.playSfx(SoundEffect::ChapterComplete, 0.85f, 1.1f);
+            showBanner(tr("EXTRA BALL AWARDED!"), tr("Score milestone reached"), 2.4);
+        }
     }
 }
 
@@ -307,10 +324,14 @@ void Backend::completeCurrentChapter() {
     case 3:
         awardPoints(200000, false);
         m_physics.setKickbackLit(true);
-        m_extraBalls++;
         m_storyChapter = 4;
         m_storyProgress = 0;
-        showBanner(tr("BULLY DODGED • EXTRA BALL!"), tr("Chapter 3 Complete • +200,000"), 3.0);
+        if (grantExtraBall()) {
+            showBanner(tr("BULLY DODGED • EXTRA BALL!"), tr("Chapter 3 Complete • +200,000"), 3.0);
+        } else {
+            m_score += 100000;
+            showBanner(tr("BULLY DODGED • +100,000!"), tr("Chapter 3 Complete • Max Extra Balls"), 3.0);
+        }
         break;
     case 4:
         awardPoints(250000, false);
@@ -562,8 +583,11 @@ void Backend::handlePhysicsEvent(const PhysicsEvent &ev) {
 }
 
 void Backend::handleBallDrained() {
-    // Flux Shield ball-save immediately puts the drained ball back in play.
+    // Flux Shield ball-save immediately puts the drained ball back in play
+    // (single-use per ball outside Multiball so quick drains can't loop forever).
     if (m_ballSaveTimer > 0.0 && !m_tilted) {
+        if (!m_multiballActive)
+            m_ballSaveTimer = 0.0;
         m_physics.spawnExtraBallFromSaucer();
         m_audio.playSfx(SoundEffect::Kickback, 0.85f, 1.15f);
         showBanner(tr("FLUX SHIELD SAVED!"), tr("Ball relaunched from Clock Tower"), 2.0);
