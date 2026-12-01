@@ -23,7 +23,7 @@ Complete the top `F-L-X` rollover lanes (cycle them with the flippers) to build 
 | `Z` / `Left Shift` / `Left` | `L2` (analog) / `L1` | Left Flipper (analog strength & speed on `L2`; shifts `F-L-X` left) |
 | `/` / `Right Shift` / `Right` | `R2` (analog) / `R1` | Right & Extra Upper Flipper (analog strength & speed on `R2`; shifts `F-L-X` right) |
 | `Space` (hold & release) | `Right Stick ↓` (pull & release) | Pull spring plunger & launch ball / Start Game |
-| `X` / `.` | `Left Stick` / `D-Pad` | Nudge table Left / Right (3 bumps trigger `TILT`) |
+| `X` / `.` / `Up` | `Left Stick` (any direction) / `D-Pad` | Nudge table in push direction (3 bumps trigger `TILT`) |
 | `P` / `Esc` | `Start` | Pause / Resume |
 | `F` / `F11` | — | Toggle Fullscreen (portrait monitor) |
 | `M` / `N` / `R` | — | Mute Music / Mute SFX / Toggle Controller Rumble |

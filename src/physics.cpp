@@ -89,25 +89,27 @@ void PinballPhysics::buildGeometry() {
     m_walls.append({{18.0, 240.0}, {18.0, 842.0}, 0.52});
     m_walls.append({{524.0, 240.0}, {524.0, 982.0}, 0.45});
 
-    // Plunger shooter lane inner divider wall with curved top exit lip.
-    m_walls.append({{486.0, 982.0}, {486.0, 268.0}, 0.48});
-    addArcWalls({374.0, 268.0}, 112.0, 118.0, 0.0, -52.0, 10, 0.50);
+    // Plunger shooter lane inner divider wall stops cleanly at y = 238 with no
+    // overhanging pocket above the one-way gate.
+    m_walls.append({{486.0, 982.0}, {486.0, 238.0}, 0.48});
 
-    // One-way gate across top of plunger lane: lets launched balls exit upward
-    // to the left, but blocks playfield balls from falling back into the lane.
+    // One-way gate across top of plunger lane: slopes steeply down-left from the
+    // outer arch (518, 178) to the top of the divider (486, 238). Launched balls
+    // pass freely upward-left; any ball falling back from the upper-right arch
+    // rolls smoothly left off the gate into the main playfield with zero pocket.
     {
         WallSegment gate;
-        gate.a = {486.0, 268.0};
-        gate.b = {524.0, 232.0};
+        gate.a = {486.0, 238.0};
+        gate.b = {518.0, 178.0};
         gate.restitution = 0.5;
         gate.oneWay = true;
-        gate.passNormal = {-0.7071, -0.7071};
+        gate.passNormal = {-0.882, -0.471};
         m_walls.append(gate);
     }
 
     // Upper-left orbit inner guide separates the 88 MPH Speed Trap lane from
-    // the Clock Tower saucer and top rollovers.
-    addArcWalls({160.0, 248.0}, 92.0, 118.0, -172.0, -108.0, 10, 0.55);
+    // the top rollovers while leaving a wide-open (>45px) highway above the Clock Tower.
+    addArcWalls({160.0, 248.0}, 92.0, 118.0, -152.0, -110.0, 8, 0.55);
 
     // Top F-L-X rollover lane divider fins.
     const double finX[4] = {174.0, 228.0, 282.0, 336.0};
@@ -129,12 +131,14 @@ void PinballPhysics::buildGeometry() {
         {2, {344.0, 312.0}, 26.0, 670.0, 0.0},
     };
 
-    // Clock Tower saucer deflector guide (upper-left lip behind the lock hole).
-    addArcWalls(m_saucerCenter, 36.0, 36.0, -160.0, -45.0, 8, 0.55);
+    // Clock Tower saucer deflector guide (compact upper hood with generous
+    // clearance on all sides so balls can never pinch in the upper-left).
+    addArcWalls(m_saucerCenter, 30.0, 30.0, -135.0, -45.0, 6, 0.55);
 
-    // Cybertruck Steel Ramp mouth guide posts on mid-left (upper-right flipper target).
-    m_walls.append({{18.0, 332.0}, {108.0, 344.0}, 0.58});
-    m_walls.append({{18.0, 422.0}, {100.0, 412.0}, 0.58});
+    // Cybertruck Steel Ramp mouth guide posts on mid-left (both slope down-right
+    // so slow balls roll cleanly back into the playfield instead of wedging).
+    m_walls.append({{18.0, 330.0}, {108.0, 344.0}, 0.58});
+    m_walls.append({{18.0, 408.0}, {100.0, 422.0}, 0.58});
 
     // Elevated stainless-steel Cybertruck ramp spline: accelerates up-left,
     // arcs over the upper-left playfield, and feeds smoothly into the left inlane.
@@ -389,12 +393,14 @@ void PinballPhysics::setPlungerHeld(bool held) {
 }
 
 void PinballPhysics::nudge(double dx, double dy) {
-    m_shakeX = qBound(-8.0, m_shakeX + dx * 6.0, 8.0);
-    m_shakeY = qBound(-8.0, m_shakeY + dy * 5.0, 8.0);
+    // Stronger directional table shove oriented directly along the stick push
+    // (or keyboard direction), with matching cabinet visual jolt.
+    m_shakeX = qBound(-14.0, m_shakeX + dx * 12.0, 14.0);
+    m_shakeY = qBound(-14.0, m_shakeY + dy * 12.0, 14.0);
     for (auto &ball : m_balls) {
         if (!ball.inPlungerLane && !ball.onRamp && !ball.lockedInSaucer) {
-            ball.vx += dx * 190.0;
-            ball.vy += dy * 130.0 - 55.0;
+            ball.vx += dx * 360.0;
+            ball.vy += dy * 340.0;
         }
     }
 }
@@ -508,6 +514,9 @@ void PinballPhysics::resolveWallCollision(PinballBall &ball, const WallSegment &
             const double vt = ball.vx * tx + ball.vy * ty;
             ball.vx -= vt * 0.015 * tx;
             ball.vy -= vt * 0.015 * ty;
+            // Prevent balls from ever balancing dead-center atop a vertical post tip.
+            if (std::abs(nx) < 0.06 && ny < -0.94 && std::abs(ball.vx) < 28.0)
+                ball.vx += (ball.x >= cx ? 38.0 : -38.0);
             if (impactSpeed > 260.0) {
                 emitSparks(cx, cy, 4, 140.0, false);
                 events.append({PhysicsEventType::WallHit, -1, cx, cy, impactSpeed});
@@ -801,7 +810,8 @@ void PinballPhysics::stepBallPhysics(PinballBall &ball, double dt, QVector<Physi
     }
 
     // 12. Cybertruck Steel Ramp entrance (sweet spot for the upper-right flipper cross-shot!).
-    if (ball.x > 46.0 && ball.x < 108.0 && ball.y > 348.0 && ball.y < 410.0 && ball.vx < -145.0) {
+    if (ball.x > 30.0 && ball.x < 108.0 && ball.y > 344.0 && ball.y < 412.0 &&
+        (ball.vx < -115.0 || ball.x < 54.0)) {
         ball.onRamp = true;
         ball.rampProgress = 0.0;
         m_rampGlow = 1.0;

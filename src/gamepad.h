@@ -20,8 +20,9 @@ public:
         double plungerPull = 0.0;   // 0.0..1.0 from right stick pulled down
         bool plungerJustReleased = false;
         double plungerReleaseStrength = 0.0;
-        bool nudgeLeftTriggered = false;
-        bool nudgeRightTriggered = false;
+        bool nudgeTriggered = false;
+        double nudgeDx = 0.0;       // -1..+1 oriented along left stick push
+        double nudgeDy = 0.0;       // -1..+1 oriented along left stick push (up = -1)
         bool startPressed = false;
         bool pausePressed = false;
         bool activeInput = false;
@@ -54,8 +55,7 @@ private:
     // Edge-detection & analog plunger peak tracking.
     double m_plungerPeak = 0.0;
     bool m_plungerWasPulled = false;
-    bool m_leftNudgeLatched = false;
-    bool m_rightNudgeLatched = false;
+    bool m_nudgeLatched = false;
     bool m_prevStart = false;
     bool m_prevSouth = false;
     int m_lastPlungerNotch = 0;

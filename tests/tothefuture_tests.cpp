@@ -92,6 +92,70 @@ private slots:
         QVERIFY(phys.balls().first().vy < -1200.0);
     }
 
+    void physicsUpperCornersNeverTrapBalls() {
+        // Test every upper-left, upper-right, gate, saucer, fin, and ramp-mouth spot:
+        // each ball must escape cleanly within 2.5s (before ball-search even activates).
+        const QVector<QPointF> dropPoints = {
+            {492.0, 175.0}, // top-right directly above one-way gate
+            {465.0, 150.0}, // top-right arch curve
+            {430.0, 115.0}, // upper-right playfield
+            {45.0, 210.0},  // top-left orbit entry
+            {76.0, 155.0},  // upper-left arch
+            {84.0, 215.0},  // gap between orbit guide & Clock Tower hood
+            {114.0, 200.0}, // directly atop Clock Tower hood
+            {65.0, 385.0},  // inside Cybertruck ramp mouth at low speed
+            {174.0, 76.0},  // directly atop F-lane divider fin
+            {228.0, 72.0},  // directly atop L-lane divider fin
+            {282.0, 72.0},  // directly atop X-lane divider fin
+        };
+
+        for (const QPointF &pt : dropPoints) {
+            PinballPhysics phys;
+            PinballBall b;
+            b.id = 1;
+            b.x = pt.x();
+            b.y = pt.y();
+            b.vx = 0.0;
+            b.vy = 0.0;
+            b.inPlungerLane = false;
+            phys.mutableBalls().append(b);
+
+            double maxYReached = pt.y();
+            bool escaped = false;
+            for (int i = 0; i < 150; ++i) { // 2.5s
+                phys.step(1.0 / 60.0);
+                if (phys.balls().isEmpty()) {
+                    escaped = true;
+                    break;
+                }
+                const auto &cur = phys.balls().first();
+                maxYReached = std::max(maxYReached, cur.y);
+                if (maxYReached > pt.y() + 90.0 || cur.onRamp) {
+                    escaped = true;
+                    break;
+                }
+            }
+            QVERIFY2(escaped, qPrintable(QString("Ball trapped near (%1, %2)").arg(pt.x()).arg(pt.y())));
+        }
+    }
+
+    void physicsDirectionalNudgeFollowsStickVector() {
+        PinballPhysics phys;
+        PinballBall b;
+        b.id = 1;
+        b.x = 252.0;
+        b.y = 520.0;
+        b.inPlungerLane = false;
+        phys.mutableBalls().append(b);
+
+        // Push left stick diagonally up-right (+0.707, -0.707): ball must accelerate up-right strongly!
+        phys.nudge(0.707, -0.707);
+        QVERIFY(phys.balls().first().vx > 200.0);
+        QVERIFY(phys.balls().first().vy < -200.0);
+        QVERIFY(phys.shakeX() > 5.0);
+        QVERIFY(phys.shakeY() < -5.0);
+    }
+
     void physicsBumperAndBallCollision() {
         PinballPhysics phys;
         const QPointF bCenter = phys.bumpers().first().center;

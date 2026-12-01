@@ -162,6 +162,9 @@ ApplicationWindow {
             } else if (event.key === Qt.Key_Period) {
                 backend.nudgeRight()
                 event.accepted = true
+            } else if (event.key === Qt.Key_Up) {
+                backend.nudgeUp()
+                event.accepted = true
             }
         }
 
@@ -909,7 +912,7 @@ ApplicationWindow {
                             { k: "Z / L-Shift / L2", d: qsTr("Left Flipper (analog strength on L2; shifts F-L-X left)") },
                             { k: "/ / R-Shift / R2", d: qsTr("Right & Upper Flipper (analog strength on R2; shifts F-L-X right)") },
                             { k: "Space / R-Stick ↓", d: qsTr("Start Game / Hold & release Plunger") },
-                            { k: "X / . / L-Stick", d: qsTr("Nudge table Left / Right (watch Tilt!)") },
+                            { k: "X / . / Up / L-Stick", d: qsTr("Nudge table in push direction (watch Tilt!)") },
                             { k: "P / Esc / Start", d: qsTr("Pause / Resume") },
                             { k: "F / F11", d: qsTr("Toggle Fullscreen (portrait monitor)") },
                             { k: "M / N / R", d: qsTr("Mute Music / Mute SFX / Toggle Rumble") },

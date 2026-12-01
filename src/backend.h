@@ -108,6 +108,8 @@ public:
     Q_INVOKABLE void setPlungerHeld(bool held);
     Q_INVOKABLE void nudgeLeft();
     Q_INVOKABLE void nudgeRight();
+    Q_INVOKABLE void nudgeUp();
+    Q_INVOKABLE void nudgeDirection(double dx, double dy);
     Q_INVOKABLE void submitHighScore(const QString &initials);
     Q_INVOKABLE void skipHighScore();
     Q_INVOKABLE void returnToTitle();

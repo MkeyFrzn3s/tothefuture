@@ -7,8 +7,8 @@
 namespace {
 constexpr double TriggerDeadzone = 0.04;
 constexpr double PlungerDeadzone = 0.10;
-constexpr double NudgeThreshold = 0.72;
-constexpr double NudgeRelease = 0.35;
+constexpr double NudgeThreshold = 0.58;
+constexpr double NudgeRelease = 0.28;
 
 double normalizeTrigger(Sint16 raw) {
     const double v = static_cast<double>(raw) / 32767.0;
@@ -139,23 +139,31 @@ GamepadManager::State GamepadManager::poll() {
         m_lastPlungerNotch = 0;
     }
 
-    // Left stick flick or D-pad left/right nudges the table.
+    // Left stick push in any direction (or D-pad) nudges the table in that exact
+    // direction; stronger stick pushes deliver a harder shove.
     const double leftX = normalizeAxis(SDL_GetGamepadAxis(m_gamepad, SDL_GAMEPAD_AXIS_LEFTX));
+    const double leftY = normalizeAxis(SDL_GetGamepadAxis(m_gamepad, SDL_GAMEPAD_AXIS_LEFTY));
     const bool dpadL = SDL_GetGamepadButton(m_gamepad, SDL_GAMEPAD_BUTTON_DPAD_LEFT);
     const bool dpadR = SDL_GetGamepadButton(m_gamepad, SDL_GAMEPAD_BUTTON_DPAD_RIGHT);
+    const bool dpadU = SDL_GetGamepadButton(m_gamepad, SDL_GAMEPAD_BUTTON_DPAD_UP);
+    const bool dpadD = SDL_GetGamepadButton(m_gamepad, SDL_GAMEPAD_BUTTON_DPAD_DOWN);
 
-    if ((leftX < -NudgeThreshold || dpadL) && !m_leftNudgeLatched) {
-        st.nudgeLeftTriggered = true;
-        m_leftNudgeLatched = true;
-    } else if (leftX > -NudgeRelease && !dpadL) {
-        m_leftNudgeLatched = false;
+    double nx = leftX;
+    double ny = leftY;
+    if (dpadL || dpadR || dpadU || dpadD) {
+        nx = (dpadR ? 1.0 : 0.0) - (dpadL ? 1.0 : 0.0);
+        ny = (dpadD ? 1.0 : 0.0) - (dpadU ? 1.0 : 0.0);
     }
 
-    if ((leftX > NudgeThreshold || dpadR) && !m_rightNudgeLatched) {
-        st.nudgeRightTriggered = true;
-        m_rightNudgeLatched = true;
-    } else if (leftX < NudgeRelease && !dpadR) {
-        m_rightNudgeLatched = false;
+    const double mag = std::hypot(nx, ny);
+    if (mag >= NudgeThreshold && !m_nudgeLatched) {
+        const double clampedMag = qBound(0.75, mag, 1.15);
+        st.nudgeTriggered = true;
+        st.nudgeDx = (nx / mag) * clampedMag;
+        st.nudgeDy = (ny / mag) * clampedMag;
+        m_nudgeLatched = true;
+    } else if (mag < NudgeRelease) {
+        m_nudgeLatched = false;
     }
 
     // Start / South button starts game or pauses.
@@ -171,7 +179,6 @@ GamepadManager::State GamepadManager::poll() {
     m_prevSouth = southNow;
 
     st.activeInput = st.leftTrigger > 0.0 || st.rightTrigger > 0.0 || st.plungerPull > 0.0 ||
-                     st.plungerJustReleased || st.nudgeLeftTriggered || st.nudgeRightTriggered ||
-                     st.startPressed;
+                     st.plungerJustReleased || st.nudgeTriggered || st.startPressed;
     return st;
 }

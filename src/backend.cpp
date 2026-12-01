@@ -147,6 +147,8 @@ void Backend::setPlungerHeld(bool held) {
 
 void Backend::nudgeLeft() { applyNudge(-1.0, -0.35); }
 void Backend::nudgeRight() { applyNudge(1.0, -0.35); }
+void Backend::nudgeUp() { applyNudge(0.0, -1.0); }
+void Backend::nudgeDirection(double dx, double dy) { applyNudge(dx, dy); }
 
 void Backend::applyNudge(double dx, double dy) {
     if (m_gameState != "playing" || m_tilted || m_nudgeCooldown > 0.0)
@@ -723,10 +725,8 @@ void Backend::pollGamepad() {
         m_physics.setPlungerAnalog(pad.plungerPull);
     }
 
-    if (pad.nudgeLeftTriggered)
-        nudgeLeft();
-    if (pad.nudgeRightTriggered)
-        nudgeRight();
+    if (pad.nudgeTriggered)
+        applyNudge(pad.nudgeDx, pad.nudgeDy);
 }
 
 void Backend::onTick() {
