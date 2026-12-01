@@ -214,31 +214,31 @@ void PinballPhysics::buildGeometry() {
 
     // Inlane guide rails meet the top surface of the conic flipper hubs cleanly
     // with zero step/lip so balls glide fast and smoothly right onto the blades.
-    m_walls.append({{54.0, 793.0}, {148.0, 869.0}, 0.44});
-    m_walls.append({{450.0, 793.0}, {356.0, 869.0}, 0.44});
+    m_walls.append({{54.0, 793.0}, {138.0, 869.0}, 0.44});
+    m_walls.append({{450.0, 793.0}, {366.0, 869.0}, 0.44});
 
     // Lower apron walls guiding outlane drains cleanly into the trough.
-    m_walls.append({{18.0, 842.0}, {162.0, 938.0}, 0.42});
-    m_walls.append({{162.0, 938.0}, {190.0, 996.0}, 0.42});
-    m_walls.append({{486.0, 842.0}, {342.0, 938.0}, 0.42});
-    m_walls.append({{342.0, 938.0}, {314.0, 996.0}, 0.42});
+    m_walls.append({{18.0, 842.0}, {154.0, 938.0}, 0.42});
+    m_walls.append({{154.0, 938.0}, {182.0, 996.0}, 0.42});
+    m_walls.append({{486.0, 842.0}, {350.0, 938.0}, 0.42});
+    m_walls.append({{350.0, 938.0}, {322.0, 996.0}, 0.42});
 
     // Left Slingshot triangle (diagonal face is active kicker).
     m_walls.append({{92.0, 694.0}, {92.0, 786.0}, 0.55});
-    m_walls.append({{92.0, 786.0}, {148.0, 822.0}, 0.55});
-    m_walls.append({{92.0, 694.0}, {148.0, 822.0}, 0.85, true, 0});
+    m_walls.append({{92.0, 786.0}, {140.0, 822.0}, 0.55});
+    m_walls.append({{92.0, 694.0}, {140.0, 822.0}, 0.85, true, 0});
 
     // Right Slingshot triangle (diagonal face is active kicker).
     m_walls.append({{412.0, 694.0}, {412.0, 786.0}, 0.55});
-    m_walls.append({{412.0, 786.0}, {356.0, 822.0}, 0.55});
-    m_walls.append({{412.0, 694.0}, {356.0, 822.0}, 0.85, true, 1});
+    m_walls.append({{412.0, 786.0}, {364.0, 822.0}, 0.55});
+    m_walls.append({{412.0, 694.0}, {364.0, 822.0}, 0.85, true, 1});
 
-    // Conic Pinball Flippers (rounded hub tapering sharply to a pointed tip
-    // for authentic directional aiming when letting the ball roll to the extremity):
+    // Conic Pinball Flippers spaced cleanly around the rubber Center Drain Post
+    // (27px clear drain gap on either side of the center post for a 23px ball):
     // 0: Bottom-Left, 1: Bottom-Right, 2: Extra Upper-Right.
     Flipper left;
     left.id = 0;
-    left.pivot = {154.0, 882.0};
+    left.pivot = {144.0, 882.0};
     left.length = 80.0;
     left.baseRadius = 13.0;
     left.tipRadius = 4.8;
@@ -248,7 +248,7 @@ void PinballPhysics::buildGeometry() {
 
     Flipper right;
     right.id = 1;
-    right.pivot = {350.0, 882.0};
+    right.pivot = {360.0, 882.0};
     right.length = 80.0;
     right.baseRadius = 13.0;
     right.tipRadius = 4.8;
@@ -289,6 +289,8 @@ void PinballPhysics::resetTable() {
     m_kickbackFlash = 0.0;
     m_saucerCooldown = 0.0;
     m_saucerGlow = 0.0;
+    m_centerPostFlash = 0.0;
+    m_inlaneFlash[0] = m_inlaneFlash[1] = 0.0;
     m_rampGlow = 0.0;
     m_portalRampGlow = 0.0;
     m_portalCooldown = 0.0;
@@ -834,6 +836,43 @@ void PinballPhysics::stepBallPhysics(PinballBall &ball, double dt, QVector<Physi
         }
     }
 
+    // 7b. Center Rubber Drain Post between the bottom flippers — saves dead-center
+    // drains with an authentic lively rubber bounce back toward the flippers!
+    {
+        const double dx = ball.x - m_centerPostPos.x();
+        const double dy = ball.y - m_centerPostPos.y();
+        const double minDist = ball.radius + m_centerPostRadius;
+        const double distSq = dx * dx + dy * dy;
+        if (distSq < minDist * minDist && distSq > 1e-9) {
+            const double dist = std::sqrt(distSq);
+            const double nx = dx / dist;
+            const double ny = dy / dist;
+            ball.x = m_centerPostPos.x() + nx * minDist;
+            ball.y = m_centerPostPos.y() + ny * minDist;
+            const double vn = ball.vx * nx + ball.vy * ny;
+            if (vn < 0.0) {
+                const double impact = -vn;
+                ball.vx -= 1.82 * vn * nx;
+                ball.vy -= 1.82 * vn * ny;
+                // Slight horizontal nudge if hitting dead-top so a slow ball never balances on the post.
+                if (std::abs(nx) < 0.08 && ny < -0.92 && std::abs(ball.vx) < 35.0)
+                    ball.vx += (ball.x >= m_centerPostPos.x() ? 55.0 : -55.0);
+                m_centerPostFlash = 1.0;
+                if (impact > 90.0) {
+                    emitSparks(m_centerPostPos.x() + nx * m_centerPostRadius,
+                               m_centerPostPos.y() + ny * m_centerPostRadius, 8, 200.0, true);
+                    events.append({PhysicsEventType::CenterPostHit, 0, m_centerPostPos.x(), m_centerPostPos.y(), impact});
+                }
+            }
+        }
+    }
+
+    // 7c. Left & Right Inlane lens illumination as ball rolls cleanly down to flippers.
+    if (ball.x > 55.0 && ball.x < 92.0 && ball.y > 740.0 && ball.y < 800.0)
+        m_inlaneFlash[0] = 1.0;
+    if (ball.x > 412.0 && ball.x < 449.0 && ball.y > 740.0 && ball.y < 800.0)
+        m_inlaneFlash[1] = 1.0;
+
     // 8. Flux Drop Targets ("1", "9", "5").
     for (auto &target : m_dropTargets) {
         if (target.dropped)
@@ -1043,6 +1082,9 @@ QVector<PhysicsEvent> PinballPhysics::step(double dt) {
     }
     m_saucerCooldown = std::max(0.0, m_saucerCooldown - clampedDt);
     m_saucerGlow = std::max(0.0, m_saucerGlow - clampedDt * 1.6);
+    m_centerPostFlash = std::max(0.0, m_centerPostFlash - flashDecay);
+    m_inlaneFlash[0] = std::max(0.0, m_inlaneFlash[0] - clampedDt * 2.4);
+    m_inlaneFlash[1] = std::max(0.0, m_inlaneFlash[1] - clampedDt * 2.4);
     m_rampGlow = std::max(0.0, m_rampGlow - clampedDt * 1.4);
     m_portalRampGlow = std::max(0.0, m_portalRampGlow - clampedDt * 1.3);
     m_portalCooldown = std::max(0.0, m_portalCooldown - clampedDt);

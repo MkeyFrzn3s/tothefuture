@@ -215,7 +215,7 @@ private slots:
             PinballPhysics phys;
             PinballBall b;
             b.id = 1;
-            b.x = 154.0 + offsetX;
+            b.x = 144.0 + offsetX;
             b.y = 882.0 + offsetY;
             b.vy = 40.0;
             b.inPlungerLane = false;
@@ -233,6 +233,48 @@ private slots:
         QVERIFY(tipVel.y() < -300.0);
         QVERIFY2(tipVel.x() > baseVel.x() + 250.0,
                  qPrintable(QString("Expected tip aim (%1) much further right than base (%2)").arg(tipVel.x()).arg(baseVel.x())));
+    }
+
+    void physicsCenterPostBouncesCenterBallAndAllowsSideDrain() {
+        PinballPhysics phys;
+        PinballBall b;
+        b.id = 1;
+        b.x = 252.0;
+        b.y = 885.0;
+        b.vy = 320.0;
+        b.inPlungerLane = false;
+        phys.mutableBalls().append(b);
+
+        bool postHit = false;
+        double minVy = 320.0;
+        for (int i = 0; i < 20; ++i) {
+            for (const auto &ev : phys.step(1.0 / 60.0))
+                if (ev.type == PhysicsEventType::CenterPostHit)
+                    postHit = true;
+            if (!phys.balls().isEmpty())
+                minVy = std::min(minVy, phys.balls().first().vy);
+        }
+        QVERIFY(postHit);
+        // Dead-center drain ball must bounce upward off the rubber center post!
+        QVERIFY(minVy < -150.0);
+
+        // Off-center ball heading through the left gap beside the post must drain cleanly (no jam).
+        phys.clearBalls();
+        PinballBall drain;
+        drain.id = 2;
+        drain.x = 232.0;
+        drain.y = 895.0;
+        drain.vy = 260.0;
+        drain.inPlungerLane = false;
+        phys.mutableBalls().append(drain);
+
+        bool drained = false;
+        for (int i = 0; i < 60; ++i) {
+            for (const auto &ev : phys.step(1.0 / 60.0))
+                if (ev.type == PhysicsEventType::BallDrained)
+                    drained = true;
+        }
+        QVERIFY(drained);
     }
 
     void physicsInlaneSlidesSmoothlyWithoutSticking() {

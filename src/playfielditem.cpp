@@ -136,6 +136,280 @@ void PlayfieldItem::drawChromePost(QPainter *p, QPointF pos, double radius, cons
     p->restore();
 }
 
+void PlayfieldItem::drawCircleInsert(QPainter *p, QPointF center, double radius, const QColor &color,
+                                     double litIntensity, const QString &label) const {
+    // Authentic flush-mounted polycarbonate pinball light insert lens:
+    // dark wood-cutout seam bezel, backlit LED radial glow, curved glass dome glint.
+    p->save();
+    const double lit = qBound(0.0, litIntensity, 1.0);
+
+    // Subtle light spill onto surrounding playfield clearcoat when lit.
+    if (lit > 0.15) {
+        QRadialGradient spill(center, radius * 1.9);
+        QColor s0 = color;
+        s0.setAlphaF(0.38 * lit);
+        spill.setColorAt(0.0, s0);
+        spill.setColorAt(1.0, Qt::transparent);
+        p->setBrush(spill);
+        p->setPen(Qt::NoPen);
+        p->drawEllipse(center, radius * 1.9, radius * 1.9);
+    }
+
+    // Backlit polycarbonate jewel body.
+    QRadialGradient lens(center.x() - radius * 0.12, center.y() - radius * 0.12, radius * 1.05);
+    if (lit > 0.30) {
+        QColor core = QColor::fromRgbF(
+            std::min(1.0, color.redF() + 0.55 * lit),
+            std::min(1.0, color.greenF() + 0.55 * lit),
+            std::min(1.0, color.blueF() + 0.55 * lit),
+            0.95);
+        QColor rim = color.darker(140);
+        rim.setAlphaF(0.88);
+        lens.setColorAt(0.0, core);
+        lens.setColorAt(0.65, color);
+        lens.setColorAt(1.0, rim);
+    } else {
+        QColor dim = color.darker(320);
+        dim.setAlpha(215);
+        lens.setColorAt(0.0, dim.lighter(135));
+        lens.setColorAt(1.0, QColor(12, 16, 24, 230));
+    }
+
+    p->setBrush(lens);
+    // Crisp dark wood-cutout seam bezel.
+    p->setPen(QPen(QColor("#05070b"), 2.0));
+    p->drawEllipse(center, radius, radius);
+    // Fine metallic/bevel inner edge.
+    p->setBrush(Qt::NoBrush);
+    p->setPen(QPen(lit > 0.30 ? QColor(255, 255, 255, 160) : QColor(color.red(), color.green(), color.blue(), 105), 0.9));
+    p->drawEllipse(center, radius - 1.0, radius - 1.0);
+
+    // Glossy clearcoat dome highlight across top third of lens.
+    p->setBrush(QColor(255, 255, 255, static_cast<int>(28 + 38 * lit)));
+    p->setPen(Qt::NoPen);
+    p->drawEllipse(QPointF(center.x(), center.y() - radius * 0.34), radius * 0.58, radius * 0.28);
+
+    if (!label.isEmpty()) {
+        QFont f("monospace");
+        f.setPixelSize(std::max(9, static_cast<int>(radius * 1.02)));
+        f.setBold(true);
+        p->setFont(f);
+        p->setPen(lit > 0.30 ? QColor("#06080d") : QColor(235, 244, 255, 235));
+        p->drawText(QRectF(center.x() - radius, center.y() - radius, radius * 2.0, radius * 2.0),
+                    Qt::AlignCenter, label);
+    }
+    p->restore();
+}
+
+void PlayfieldItem::drawPillInsert(QPainter *p, QRectF rect, const QColor &color, double litIntensity,
+                                   const QString &label) const {
+    p->save();
+    const double lit = qBound(0.0, litIntensity, 1.0);
+    const double r = rect.height() * 0.5;
+
+    if (lit > 0.15) {
+        QRadialGradient spill(rect.center(), rect.width() * 0.72);
+        QColor s0 = color;
+        s0.setAlphaF(0.28 * lit);
+        spill.setColorAt(0.0, s0);
+        spill.setColorAt(1.0, Qt::transparent);
+        p->setBrush(spill);
+        p->setPen(Qt::NoPen);
+        p->drawEllipse(rect.center(), rect.width() * 0.72, rect.height() * 1.4);
+    }
+
+    QLinearGradient fill(rect.topLeft(), rect.bottomLeft());
+    if (lit > 0.1) {
+        QColor top = color.lighter(135);
+        top.setAlpha(static_cast<int>(160 + 80 * lit));
+        QColor bot = color.darker(145);
+        bot.setAlpha(static_cast<int>(185 + 55 * lit));
+        fill.setColorAt(0.0, top);
+        fill.setColorAt(1.0, bot);
+    } else {
+        fill.setColorAt(0.0, QColor(22, 28, 42, 215));
+        fill.setColorAt(1.0, QColor(10, 13, 20, 230));
+    }
+
+    p->setBrush(fill);
+    p->setPen(QPen(QColor("#05070b"), 2.0));
+    p->drawRoundedRect(rect, r, r);
+
+    QColor rim = color;
+    rim.setAlpha(static_cast<int>(110 + 125 * lit));
+    p->setBrush(Qt::NoBrush);
+    p->setPen(QPen(rim, 1.0));
+    p->drawRoundedRect(rect.adjusted(1.0, 1.0, -1.0, -1.0), r - 1.0, r - 1.0);
+
+    // Subtle glass top highlight strip.
+    p->setBrush(QColor(255, 255, 255, static_cast<int>(26 + 34 * lit)));
+    p->setPen(Qt::NoPen);
+    p->drawRoundedRect(QRectF(rect.left() + 4.0, rect.top() + 1.5, rect.width() - 8.0, rect.height() * 0.36),
+                       r * 0.4, r * 0.4);
+
+    QFont f("monospace");
+    f.setPixelSize(std::max(8, static_cast<int>(rect.height() * 0.56)));
+    f.setBold(true);
+    p->setFont(f);
+    p->setPen(lit > 0.55 ? QColor("#080a10") : QColor(235, 244, 255, 235));
+    p->drawText(rect, Qt::AlignCenter, label);
+    p->restore();
+}
+
+void PlayfieldItem::drawArrowInsert(QPainter *p, QPointF center, double angleDeg, double size,
+                                    const QColor &color, double litIntensity) const {
+    // Classic Stern/Williams triangular polycarbonate shot-arrow lens insert!
+    p->save();
+    p->translate(center);
+    p->rotate(angleDeg);
+    const double lit = qBound(0.0, litIntensity, 1.0);
+
+    QPolygonF tri;
+    tri << QPointF(0.0, -size)
+        << QPointF(size * 0.72, size * 0.72)
+        << QPointF(0.0, size * 0.42)
+        << QPointF(-size * 0.72, size * 0.72);
+
+    if (lit > 0.15) {
+        QRadialGradient spill(0, 0, size * 1.8);
+        QColor s0 = color;
+        s0.setAlphaF(0.42 * lit);
+        spill.setColorAt(0.0, s0);
+        spill.setColorAt(1.0, Qt::transparent);
+        p->setBrush(spill);
+        p->setPen(Qt::NoPen);
+        p->drawEllipse(QPointF(0, 0), size * 1.8, size * 1.8);
+    }
+
+    QRadialGradient lens(0, 0, size);
+    if (lit > 0.08) {
+        lens.setColorAt(0.0, QColor(255, 255, 255, static_cast<int>(190 + 65 * lit)));
+        lens.setColorAt(0.55, color);
+        lens.setColorAt(1.0, color.darker(150));
+    } else {
+        lens.setColorAt(0.0, color.darker(280));
+        lens.setColorAt(1.0, QColor(12, 16, 24, 210));
+    }
+    p->setBrush(lens);
+    p->setPen(QPen(QColor("#05070b"), 2.0, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    p->drawPolygon(tri);
+
+    p->setBrush(Qt::NoBrush);
+    p->setPen(QPen(QColor(255, 255, 255, static_cast<int>(80 + 110 * lit)), 0.9,
+                   Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    p->drawPolygon(tri);
+    p->restore();
+}
+
+void PlayfieldItem::drawRubberSlingshot(QPainter *p, QPointF p0, QPointF p1, QPointF p2,
+                                        const QColor &accent, double flash) const {
+    // Realistic molded urethane rubber slingshot band stretched around 3 posts
+    // + printed translucent polycarbonate slingshot plastic cover bolted on top!
+    p->save();
+
+    // 1. Thick rounded urethane rubber ring stretched smoothly around (p0, p1, p2).
+    QPainterPath rubberLoop;
+    rubberLoop.moveTo(p0);
+    rubberLoop.lineTo(p1);
+    rubberLoop.lineTo(p2);
+    rubberLoop.closeSubpath();
+
+    // Cast shadow underneath rubber ring.
+    p->save();
+    p->translate(2.0, 3.0);
+    p->setBrush(Qt::NoBrush);
+    p->setPen(QPen(QColor(0, 0, 0, 155), 11.5, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    p->drawPath(rubberLoop);
+    p->restore();
+
+    // Heavy matte-black outer rubber sleeve.
+    p->setBrush(Qt::NoBrush);
+    p->setPen(QPen(QColor("#141923"), 10.5, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    p->drawPath(rubberLoop);
+
+    // Rich translucent urethane rubber body (flares bright white/accent on solenoid kick).
+    QColor rubberCol = flash > 0.1 ? QColor("#fff7cc") : accent.darker(108);
+    p->setPen(QPen(rubberCol, 6.2, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    p->drawPath(rubberLoop);
+
+    // Glossy molded rubber top sheen.
+    p->setPen(QPen(QColor(255, 255, 255, static_cast<int>(130 + 120 * flash)), 1.6,
+                   Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    p->drawPath(rubberLoop);
+
+    // 2. Printed translucent polycarbonate slingshot plastic deck sitting above the rubber.
+    const QPointF centroid((p0.x() + p1.x() + p2.x()) / 3.0, (p0.y() + p1.y() + p2.y()) / 3.0);
+    auto insetPt = [&](QPointF pt) {
+        return QPointF(pt.x() + (centroid.x() - pt.x()) * 0.14, pt.y() + (centroid.y() - pt.y()) * 0.14);
+    };
+    QPolygonF plastic({insetPt(p0), insetPt(p1), insetPt(p2)});
+
+    // Under-plastic #555 GI lamp glow (bright burst when slingshot fires!).
+    QRadialGradient deckGrad(centroid, 64.0);
+    QColor g0 = flash > 0.08 ? QColor("#ffffff") : accent;
+    g0.setAlphaF(0.28 + 0.58 * flash);
+    QColor g1("#121826");
+    g1.setAlphaF(0.84);
+    deckGrad.setColorAt(0.0, g0);
+    deckGrad.setColorAt(0.65, QColor(accent.red(), accent.green(), accent.blue(), static_cast<int>(55 + 110 * flash)));
+    deckGrad.setColorAt(1.0, g1);
+
+    p->setBrush(deckGrad);
+    p->setPen(QPen(QColor(245, 250, 255, 190), 1.4, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    p->drawPolygon(plastic);
+
+    // Chrome dome mounting bolts + rubber posts at all 3 vertices.
+    drawChromePost(p, p0, 5.4, accent);
+    drawChromePost(p, p1, 5.4, accent);
+    drawChromePost(p, p2, 5.4, accent);
+    p->restore();
+}
+
+void PlayfieldItem::drawCenterPost(QPainter *p, const QColor &accent) const {
+    if (!m_backend)
+        return;
+    const auto &phys = m_backend->physics();
+    const QPointF pos = phys.centerPostPos();
+    const double r = phys.centerPostRadius();
+    const double flash = phys.centerPostFlash();
+
+    p->save();
+    if (flash > 0.04) {
+        QRadialGradient glow(pos, r * 3.0);
+        QColor g0 = accent;
+        g0.setAlphaF(0.75 * flash);
+        glow.setColorAt(0.0, g0);
+        glow.setColorAt(1.0, Qt::transparent);
+        p->setBrush(glow);
+        p->setPen(Qt::NoPen);
+        p->drawEllipse(pos, r * 3.0, r * 3.0);
+    }
+
+    // Cast shadow onto drain alley.
+    p->setBrush(QColor(0, 0, 0, 165));
+    p->setPen(Qt::NoPen);
+    p->drawEllipse(QPointF(pos.x() + 1.5, pos.y() + 2.5), r + 1.5, r + 1.5);
+
+    // Thick molded urethane rubber donut bumper ring.
+    QRadialGradient donut(pos.x() - 1.5, pos.y() - 1.5, r * 1.2);
+    donut.setColorAt(0.0, flash > 0.15 ? QColor("#ffffff") : accent.lighter(120));
+    donut.setColorAt(0.65, accent);
+    donut.setColorAt(1.0, QColor("#121722"));
+    p->setBrush(donut);
+    p->setPen(QPen(QColor("#05070b"), 1.5));
+    p->drawEllipse(pos, r, r);
+
+    // Machined hex nut / screw head in center.
+    QRadialGradient nut(pos.x() - 1.0, pos.y() - 1.0, r * 0.6);
+    nut.setColorAt(0.0, QColor("#ffffff"));
+    nut.setColorAt(0.6, QColor("#9cb0cb"));
+    nut.setColorAt(1.0, QColor("#2c3648"));
+    p->setBrush(nut);
+    p->setPen(QPen(QColor("#0a0d14"), 0.9));
+    p->drawEllipse(pos, r * 0.48, r * 0.48);
+    p->restore();
+}
+
 void PlayfieldItem::drawBackgroundArt(QPainter *p, const QColor &accent, const QColor &cyan,
                                       const QString &era) const {
     // Deep obsidian cabinet wood/carbon base.
@@ -184,6 +458,7 @@ void PlayfieldItem::drawBackgroundArt(QPainter *p, const QColor &accent, const Q
 }
 
 void PlayfieldItem::drawBallChannels(QPainter *p, const QColor &accent, const QColor &cyan) const {
+    Q_UNUSED(accent);
     // Renders all ball channels as smooth, transparent etched crystal glass
     // floating cleanly over the painted playfield artwork — zero opaque black
     // bars, zero dotted lines, and seamless curved joins.
@@ -247,15 +522,9 @@ void PlayfieldItem::drawBallChannels(QPainter *p, const QColor &accent, const QC
     // 4. Upper-Right Flipper smooth glass feed chute.
     drawGlassChannel({{480.0, 344.0}, {468.0, 402.0}, {455.0, 452.0}}, 14.0, cyan);
 
-    // 5. Left & Right Outlane + Inlane transparent glass chutes aligned cleanly with rails.
-    drawGlassChannel({{36.0, 738.0}, {36.0, 838.0}, {100.0, 888.0}, {164.0, 934.0}}, 16.5, accent);
-    drawGlassChannel({{468.0, 698.0}, {468.0, 838.0}, {404.0, 888.0}, {340.0, 934.0}}, 16.5, QColor("#a8c8f0"));
-    drawGlassChannel({{73.0, 718.0}, {73.0, 790.0}, {108.0, 822.0}, {146.0, 856.0}}, 16.5, accent);
-    drawGlassChannel({{431.0, 718.0}, {431.0, 790.0}, {396.0, 822.0}, {358.0, 856.0}}, 16.5, accent);
-
-    // Translucent smoked-glass cabinet apron wings beneath the flippers.
-    QPolygonF apronL({{18, 844}, {162, 940}, {190, 998}, {18, 998}});
-    QPolygonF apronR({{486, 844}, {342, 940}, {314, 998}, {486, 998}});
+    // Translucent smoked-glass cabinet apron wings beneath the flippers (aligned with widened pivots).
+    QPolygonF apronL({{18, 844}, {154, 940}, {182, 998}, {18, 998}});
+    QPolygonF apronR({{486, 844}, {350, 940}, {322, 998}, {486, 998}});
     QLinearGradient apronGrad(0, 844, 0, 998);
     apronGrad.setColorAt(0.0, QColor(24, 32, 48, 130));
     apronGrad.setColorAt(1.0, QColor(8, 10, 16, 195));
@@ -274,7 +543,7 @@ void PlayfieldItem::drawTimeSectorStatic(QPainter *p, const QColor &accent, cons
                            : era == "2085" ? cyan
                                            : accent;
 
-    // Smooth translucent glowing glass light-bar across the center Flux Gate (zero dotted lines!).
+    // Smooth translucent glowing glass light-bar across the center Flux Gate.
     QLinearGradient gateGrad(194.0, 452.0, 354.0, 452.0);
     QColor gMid = sectorCol;
     gMid.setAlpha(120);
@@ -286,15 +555,9 @@ void PlayfieldItem::drawTimeSectorStatic(QPainter *p, const QColor &accent, cons
     p->setPen(QPen(QBrush(gateGrad), 2.5, Qt::SolidLine, Qt::RoundCap));
     p->drawLine(QPointF(194.0, 452.0), QPointF(354.0, 452.0));
 
-    QFont tf("monospace");
-    tf.setPixelSize(8);
-    tf.setBold(true);
-    p->setFont(tf);
-    QColor labelCol = sectorCol;
-    labelCol.setAlpha(215);
-    p->setPen(labelCol);
-    p->drawText(QRectF(196.0, 412.0, 156.0, 14.0), Qt::AlignCenter,
-                QString("TIME SECTOR  •  %1").arg(era));
+    // Recessed polycarbonate pill lens for the Time Sector era indicator (no bare floating text!).
+    drawPillInsert(p, QRectF(204.0, 408.0, 140.0, 18.0), sectorCol, 0.35,
+                   QString("TIME SECTOR • %1").arg(era));
     p->restore();
 }
 
@@ -388,13 +651,13 @@ void PlayfieldItem::drawStaticRailsAndPosts(QPainter *p, const QColor &accent) c
     const auto &phys = m_backend->physics();
     p->save();
 
-    // Merge contiguous wall segments into continuous QPainterPaths so corners
-    // join smoothly with zero mismatched ends, rendered as translucent etched glass walls!
-    QVector<QPainterPath> mergedPaths;
+    // Merge contiguous wall segments and fillet sharp corners with smooth
+    // quadratic curves so inlane wire guides & outer rails look like real bent
+    // stainless-steel pinball wireforms — never rough lines!
+    QVector<QVector<QPointF>> polylines;
     QPointF lastEnd(-9999.0, -9999.0);
     for (const auto &wall : phys.walls()) {
         if (wall.oneWay) {
-            // Smooth translucent hinged glass one-way flap (no dashed line!).
             p->setPen(QPen(QColor(185, 225, 255, 75), 5.0, Qt::SolidLine, Qt::RoundCap));
             p->drawLine(wall.a, wall.b);
             p->setPen(QPen(QColor(255, 255, 255, 190), 1.3, Qt::SolidLine, Qt::RoundCap));
@@ -403,50 +666,76 @@ void PlayfieldItem::drawStaticRailsAndPosts(QPainter *p, const QColor &accent) c
             lastEnd = {-9999.0, -9999.0};
             continue;
         }
-        if (wall.isSlingshot) {
+        // Skip slingshot segments (rendered as molded rubber slingshots dynamically).
+        const bool isLeftSling = (wall.a == QPointF(92, 694) && wall.b == QPointF(92, 786)) ||
+                                 (wall.a == QPointF(92, 786) && wall.b == QPointF(140, 822));
+        const bool isRightSling = (wall.a == QPointF(412, 694) && wall.b == QPointF(412, 786)) ||
+                                  (wall.a == QPointF(412, 786) && wall.b == QPointF(364, 822));
+        if (wall.isSlingshot || isLeftSling || isRightSling) {
             lastEnd = {-9999.0, -9999.0};
             continue;
         }
 
         const bool connected = std::hypot(wall.a.x() - lastEnd.x(), wall.a.y() - lastEnd.y()) < 1.5;
-        if (connected && !mergedPaths.isEmpty()) {
-            mergedPaths.last().lineTo(wall.b);
+        if (connected && !polylines.isEmpty()) {
+            polylines.last().append(wall.b);
         } else {
-            QPainterPath path;
-            path.moveTo(wall.a);
-            path.lineTo(wall.b);
-            mergedPaths.append(path);
+            polylines.append({wall.a, wall.b});
         }
         lastEnd = wall.b;
     }
 
     p->setBrush(Qt::NoBrush);
-    for (const auto &path : mergedPaths) {
-        // Subtle cast shadow under the glass rail.
+    for (const auto &poly : polylines) {
+        QPainterPath path;
+        path.moveTo(poly.first());
+        for (int i = 1; i + 1 < poly.size(); ++i) {
+            // Smooth 14px corner fillet wherever two rail segments meet at an angle.
+            const QPointF pPrev = poly[i - 1];
+            const QPointF pCurr = poly[i];
+            const QPointF pNext = poly[i + 1];
+            const double d0 = std::hypot(pCurr.x() - pPrev.x(), pCurr.y() - pPrev.y());
+            const double d1 = std::hypot(pNext.x() - pCurr.x(), pNext.y() - pCurr.y());
+            const double r = std::min({14.0, d0 * 0.4, d1 * 0.4});
+            if (r > 3.0) {
+                const QPointF q0 = pCurr - (pCurr - pPrev) * (r / d0);
+                const QPointF q1 = pCurr + (pNext - pCurr) * (r / d1);
+                path.lineTo(q0);
+                path.quadTo(pCurr, q1);
+            } else {
+                path.lineTo(pCurr);
+            }
+        }
+        path.lineTo(poly.last());
+
+        // Soft cast shadow on clearcoat playfield.
         p->save();
-        p->translate(1.5, 2.2);
-        p->setPen(QPen(QColor(0, 0, 0, 85), 6.5, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        p->translate(1.8, 2.6);
+        p->setPen(QPen(QColor(0, 0, 0, 125), 7.4, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
         p->drawPath(path);
         p->restore();
 
-        // Translucent frosted crystal-glass wall body.
-        p->setPen(QPen(QColor(170, 212, 255, 78), 5.0, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        // Dark stainless-steel cylindrical rail housing.
+        p->setPen(QPen(QColor("#2c374c"), 6.0, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
         p->drawPath(path);
 
-        // Crisp liquid-glass white specular rim running cleanly along the joined curve.
-        p->setPen(QPen(QColor(240, 250, 255, 200), 1.35, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        // Polished metallic chrome body.
+        p->setPen(QPen(QColor("#9db2cc"), 3.4, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        p->drawPath(path);
+
+        // Mirror-bright top chrome reflection ridge.
+        p->setPen(QPen(QColor(255, 255, 255, 225), 1.2, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
         p->drawPath(path);
     }
 
-    // Bolted chrome posts with clear glass/rubber sleeves on lane tips & slingshot corners.
+    // Bolted chrome posts on lane divider tips & Time Sector corners (slingshot
+    // posts render directly as part of drawRubberSlingshot!).
     for (const QPointF &post : QVector<QPointF>{
              {174, 102}, {228, 92}, {282, 92}, {336, 102},
              {174, 160}, {228, 160}, {282, 160}, {336, 160},
              {54, 736}, {450, 694},
-             {92, 694}, {92, 786}, {148, 822},
-             {412, 694}, {412, 786}, {356, 822},
              {188, 458}, {108, 344}}) {
-        drawChromePost(p, post, 5.0, accent);
+        drawChromePost(p, post, 5.2, accent);
     }
     p->restore();
 }
@@ -646,35 +935,22 @@ void PlayfieldItem::drawRampDynamic(QPainter *p, const QColor &accent, const QCo
     const double glow = m_backend->physics().rampGlow();
     const bool chapterHighlight = (m_backend->storyChapter() == 1 || m_backend->storyChapter() == 4 ||
                                    (m_backend->storyChapter() == 5 && m_backend->multiballActive()));
-    const double pulse = chapterHighlight ? (0.4 + 0.4 * std::sin(m_backend->fluxPulse() * 2.0)) : 0.15;
+    const double pulse = chapterHighlight ? (0.45 + 0.55 * std::sin(m_backend->fluxPulse() * 2.2)) : 0.25;
+    const double lit = std::max(glow, pulse);
 
-    // Only re-stroke the habitrail glow when a ball actively lights it up!
     if (glow > 0.08)
         drawHabitrail(p, m_backend->physics().rampPath(), accent, accent, glow);
 
-    p->save();
-    QColor arrowCol = chapterHighlight ? accent : cyan;
-    arrowCol.setAlphaF(0.55 + 0.45 * std::max(glow, pulse));
-    p->setBrush(arrowCol);
-    p->setPen(Qt::NoPen);
-    QPolygonF arrow;
-    arrow << QPointF(108.0, 378.0) << QPointF(126.0, 368.0) << QPointF(122.0, 378.0) << QPointF(126.0, 388.0);
-    p->drawPolygon(arrow);
-
-    QFont rf("monospace");
-    rf.setPixelSize(9);
-    rf.setBold(true);
-    p->setFont(rf);
-    p->setPen(arrowCol);
-    p->drawText(QRectF(128.0, 368.0, 82.0, 20.0), Qt::AlignVCenter | Qt::AlignLeft, QStringLiteral("CYBER RAMP"));
-    p->restore();
+    // Flush-mounted translucent arrowhead lens right in the Cybertruck Ramp mouth (keeps hero portrait unobstructed!).
+    drawArrowInsert(p, {118.0, 378.0}, -90.0, 12.5, chapterHighlight ? accent : cyan, lit);
 }
 
 void PlayfieldItem::drawPortalRampDynamic(QPainter *p, const QColor &accent, const QColor &cyan) const {
     if (!m_backend)
         return;
     const double glow = m_backend->physics().portalRampGlow();
-    const double pulse = 0.35 + 0.35 * std::sin(m_backend->fluxPulse() * 2.2);
+    const double pulse = 0.4 + 0.45 * std::sin(m_backend->fluxPulse() * 2.4);
+    const double lit = std::max(glow, pulse);
     const QColor portalCol = m_backend->timeEra() == "1955" ? QColor("#FF9500") : cyan;
 
     if (glow > 0.08)
@@ -684,7 +960,7 @@ void PlayfieldItem::drawPortalRampDynamic(QPainter *p, const QColor &accent, con
     const QPointF vortex(386.0, 102.0);
     QRadialGradient vg(vortex, 32.0);
     QColor v0 = portalCol;
-    v0.setAlphaF(0.32 + 0.42 * std::max(glow, pulse));
+    v0.setAlphaF(0.32 + 0.42 * lit);
     vg.setColorAt(0.0, v0);
     vg.setColorAt(1.0, Qt::transparent);
     p->setBrush(vg);
@@ -694,9 +970,8 @@ void PlayfieldItem::drawPortalRampDynamic(QPainter *p, const QColor &accent, con
     p->save();
     p->translate(vortex);
     p->rotate(m_backend->fluxPulse() * 57.3);
-    // Smooth translucent rotating glass plasma arcs (zero dashed/dotted rings!).
     QColor ringCol = portalCol;
-    ringCol.setAlpha(150);
+    ringCol.setAlpha(155);
     p->setPen(QPen(ringCol, 2.2, Qt::SolidLine, Qt::RoundCap));
     p->setBrush(Qt::NoBrush);
     p->drawArc(QRectF(-21, -21, 42, 42), 0, 120 * 16);
@@ -708,29 +983,14 @@ void PlayfieldItem::drawPortalRampDynamic(QPainter *p, const QColor &accent, con
     p->drawArc(QRectF(-14, -14, 28, 28), 240 * 16, 110 * 16);
     p->restore();
 
-    QFont vf("monospace");
-    vf.setPixelSize(8);
-    vf.setBold(true);
-    p->setFont(vf);
-    p->setPen(QColor("#FFFFFF"));
-    p->drawText(QRectF(vortex.x() - 24, vortex.y() - 7, 48, 14), Qt::AlignCenter,
-                m_backend->timeEra() == "1955" ? QStringLiteral("2085") : QStringLiteral("1955"));
-
-    QColor arrowCol = glow > 0.05 ? QColor("#FFFFFF") : portalCol;
-    arrowCol.setAlphaF(0.55 + 0.45 * pulse);
-    p->setBrush(arrowCol);
-    p->setPen(Qt::NoPen);
-    QPolygonF arrow;
-    arrow << QPointF(406.0, 348.0) << QPointF(394.0, 366.0) << QPointF(406.0, 362.0) << QPointF(418.0, 366.0);
-    p->drawPolygon(arrow);
-
-    QFont pf("monospace");
-    pf.setPixelSize(8);
-    pf.setBold(true);
-    p->setFont(pf);
-    p->setPen(arrowCol);
-    p->drawText(QRectF(362.0, 368.0, 92.0, 16.0), Qt::AlignCenter, QStringLiteral("TIME PORTAL"));
+    // Recessed circular jewel lens inside the vortex showing destination era.
+    drawCircleInsert(p, vortex, 12.0, portalCol, 0.55 + 0.45 * glow,
+                     m_backend->timeEra() == "1955" ? QStringLiteral("85") : QStringLiteral("55"));
     p->restore();
+
+    // Flush-mounted glowing arrowhead & compact pill lens neatly beside the Time Portal mouth!
+    drawArrowInsert(p, {412.0, 352.0}, 12.0, 12.0, portalCol, lit);
+    drawPillInsert(p, QRectF(398.0, 372.0, 56.0, 15.0), portalCol, lit * 0.85, QStringLiteral("WARP"));
 }
 
 void PlayfieldItem::drawSpinner(QPainter *p, const QColor &accent, const QColor &cyan) const {
@@ -762,15 +1022,8 @@ void PlayfieldItem::drawSpinner(QPainter *p, const QColor &accent, const QColor 
 
     drawChromePost(p, sp.a, 4.5, accent);
     drawChromePost(p, sp.b, 4.5, accent);
-
-    p->save();
-    QFont sf("monospace");
-    sf.setPixelSize(8);
-    sf.setBold(true);
-    p->setFont(sf);
-    p->setPen(sp.flash > 0.1 ? QColor("#ffffff") : cyan);
-    p->drawText(QRectF(mid.x() - 32, mid.y() + 14, 64, 12), Qt::AlignCenter, QStringLiteral("SPINNER"));
-    p->restore();
+    drawPillInsert(p, QRectF(mid.x() - 28.0, mid.y() + 14.0, 56.0, 14.0), cyan,
+                   sp.angularVel > 2.0 ? 0.95 : 0.30, QStringLiteral("SPIN"));
 }
 
 void PlayfieldItem::drawFlipper(QPainter *p, const Flipper &f, const QColor &accent) const {
@@ -927,34 +1180,22 @@ void PlayfieldItem::paint(QPainter *p) {
     drawFluxCore(p, accent, cyan);
     drawCybertruckOverlay(p, accent, cyan, m_backend->speedMph());
 
-    // Left Outlane Flux Kickback indicator.
-    {
-        const bool lit = phys.kickbackLit();
-        const double flash = phys.kickbackFlash();
-        QColor kc = lit || flash > 0.05 ? accent : QColor("#2a3242");
-        kc.setAlphaF(lit ? 0.88 : (flash > 0.05 ? flash : 0.35));
-        p->setBrush(kc);
-        p->setPen(QPen(lit ? QColor("#ffffff") : QColor("#455066"), 1.2));
-        QPolygonF chev;
-        chev << QPointF(36.0, 774.0) << QPointF(26.0, 796.0) << QPointF(46.0, 796.0);
-        p->drawPolygon(chev);
-    }
+    // Left Outlane Kickback & Left/Right Inlane glowing polycarbonate lens inserts!
+    drawArrowInsert(p, {36.0, 782.0}, 0.0, 11.0, accent,
+                    phys.kickbackLit() ? (0.65 + 0.35 * std::sin(m_backend->fluxPulse() * 2.5)) : phys.kickbackFlash());
+    drawCircleInsert(p, {73.0, 766.0}, 10.5, accent, std::max(0.22, phys.leftInlaneFlash()));
+    drawCircleInsert(p, {431.0, 766.0}, 10.5, accent, std::max(0.22, phys.rightInlaneFlash()));
 
-    // Top F-L-X Rollover lane lamps.
-    QFont laneFont("monospace");
-    laneFont.setPixelSize(13);
-    laneFont.setBold(true);
-    p->setFont(laneFont);
-    for (const auto &lane : phys.rollovers()) {
-        const bool lit = lane.lit;
-        p->setBrush(lit ? accent : QColor("#181e2b"));
-        p->setPen(QPen(lit ? QColor("#ffffff") : accent.darker(150), 1.6));
-        p->drawEllipse(lane.center, 15.0, 15.0);
-        p->setPen(lit ? QColor("#090b10") : accent);
-        p->drawText(QRectF(lane.center.x() - 15, lane.center.y() - 15, 30, 30), Qt::AlignCenter, lane.label);
-    }
+    // Left Orbit Speed-Trap chasing arrow lens inserts.
+    const double orbitWave = 0.5 + 0.5 * std::sin(m_backend->fluxPulse() * 2.6);
+    drawArrowInsert(p, {44.0, 276.0}, -10.0, 9.5, cyan, 0.25 + 0.65 * orbitWave);
+    drawArrowInsert(p, {48.0, 232.0}, 8.0, 9.5, cyan, 0.25 + 0.65 * (1.0 - orbitWave));
 
-    // Clock Tower Lock Saucer (10:04 clock dial).
+    // Top F-L-X Rollover backlit jewel lens inserts!
+    for (const auto &lane : phys.rollovers())
+        drawCircleInsert(p, lane.center, 15.0, accent, lane.lit ? 1.0 : (0.15 + lane.flash * 0.8), lane.label);
+
+    // Clock Tower Lock Saucer (10:04 illuminated dial + pill lens insert).
     {
         const QPointF sc = phys.saucerCenter();
         const double sr = phys.saucerRadius();
@@ -980,28 +1221,17 @@ void PlayfieldItem::paint(QPainter *p) {
         p->drawLine(sc, QPointF(sc.x() - 7.0, sc.y() - 5.0));
         p->drawLine(sc, QPointF(sc.x() + 4.0, sc.y() - 10.0));
 
-        QFont cf("monospace");
-        cf.setPixelSize(8);
-        cf.setBold(true);
-        p->setFont(cf);
-        p->setPen(urgent ? cyan : accent);
-        p->drawText(QRectF(sc.x() - 36, sc.y() + sr + 3, 72, 13), Qt::AlignCenter, QStringLiteral("CLOCK LOCK"));
+        drawPillInsert(p, QRectF(sc.x() - 32.0, sc.y() + sr + 4.0, 64.0, 14.0),
+                       urgent ? cyan : accent, urgent ? (0.5 + 0.5 * pulse) : (0.28 + phys.saucerGlow() * 0.7),
+                       QStringLiteral("LOCK"));
     }
 
-    // Slingshot active elastic bands & glossy decks.
-    auto drawSling = [&](QPolygonF tri, QPointF a, QPointF b, double flash) {
-        QColor fill = accent;
-        fill.setAlphaF(0.18 + 0.48 * flash);
-        p->setBrush(fill);
-        p->setPen(QPen(accent.darker(130), 1.0));
-        p->drawPolygon(tri);
+    // Real molded urethane rubber slingshots with printed acrylic covers & chrome bolts!
+    drawRubberSlingshot(p, {92, 694}, {92, 786}, {140, 822}, accent, phys.leftSlingshotFlash());
+    drawRubberSlingshot(p, {412, 694}, {412, 786}, {364, 822}, accent, phys.rightSlingshotFlash());
 
-        QColor sc = flash > 0.05 ? QColor("#ffffff") : accent;
-        p->setPen(QPen(sc, 5.0 + flash * 2.5, Qt::SolidLine, Qt::RoundCap));
-        p->drawLine(a, b);
-    };
-    drawSling(QPolygonF({{92, 694}, {92, 786}, {148, 822}}), {92, 694}, {148, 822}, phys.leftSlingshotFlash());
-    drawSling(QPolygonF({{412, 694}, {412, 786}, {356, 822}}), {412, 694}, {356, 822}, phys.rightSlingshotFlash());
+    // Center Rubber Drain Post between the bottom flippers!
+    drawCenterPost(p, accent);
 
     // 3 Tesla Coil Pop Bumpers.
     for (const auto &b : phys.bumpers()) {
@@ -1031,37 +1261,32 @@ void PlayfieldItem::paint(QPainter *p) {
         p->drawLine(QPointF(b.center.x() + 3, b.center.y() + 1), QPointF(b.center.x() - 2, b.center.y() + 7));
     }
 
-    // Left 1-9-5 Flux Drop Targets.
-    QFont tgtFont("monospace");
-    tgtFont.setPixelSize(10);
-    tgtFont.setBold(true);
-    p->setFont(tgtFont);
+    // Left 1-9-5 Flux Drop Targets + circular backlit jewel lenses beside each target!
     for (const auto &d : phys.dropTargets()) {
         QColor col = d.dropped ? QColor("#2a3242") : (d.flash > 0.1 ? QColor("#ffffff") : accent);
         p->setPen(QPen(col, d.dropped ? 3.0 : 7.0, Qt::SolidLine, Qt::RoundCap));
         p->drawLine(d.a, d.b);
         const QPointF mid = (d.a + d.b) * 0.5;
-        p->setPen(d.dropped ? QColor("#4d5970") : accent);
-        p->drawText(QRectF(mid.x() + 10, mid.y() - 8, 16, 16), Qt::AlignCenter, d.label);
+        drawCircleInsert(p, {mid.x() + 20.0, mid.y()}, 9.5, accent,
+                         d.dropped ? 0.08 : (0.62 + 0.38 * d.flash), d.label);
     }
 
-    // Right Bully targets + Upper Time Sector G-P-U targets.
+    // Right Bully targets + Upper Time Sector G-P-U targets with backlit circular jewel lenses!
     for (const auto &s : phys.standupTargets()) {
         if (s.isUpperSector) {
             const QColor col = s.flash > 0.1 ? QColor("#ffffff") : (s.lit ? accent : cyan);
             p->setPen(QPen(col, 6.5, Qt::SolidLine, Qt::RoundCap));
             p->drawLine(s.a, s.b);
             const QPointF mid = (s.a + s.b) * 0.5;
-            QFont uf("monospace");
-            uf.setPixelSize(9);
-            uf.setBold(true);
-            p->setFont(uf);
-            p->setPen(s.lit ? accent : QColor("#dbe8ff"));
-            p->drawText(QRectF(mid.x() - 8, mid.y() - 18, 16, 13), Qt::AlignCenter, s.label);
+            drawCircleInsert(p, {mid.x() + 5.0, mid.y() - 14.0}, 9.5, s.lit ? accent : cyan,
+                             s.lit ? 1.0 : (0.28 + s.flash * 0.7), s.label);
         } else {
             QColor col = s.flash > 0.1 ? QColor("#ffffff") : (m_backend->storyChapter() == 3 ? cyan : accent);
             p->setPen(QPen(col, 6.5, Qt::SolidLine, Qt::RoundCap));
             p->drawLine(s.a, s.b);
+            const QPointF mid = (s.a + s.b) * 0.5;
+            drawCircleInsert(p, {mid.x() - 18.0, mid.y()}, 8.0, m_backend->storyChapter() == 3 ? cyan : accent,
+                             m_backend->storyChapter() == 3 ? (0.6 + 0.4 * s.flash) : (0.2 + s.flash * 0.8));
         }
     }
 

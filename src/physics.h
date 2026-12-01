@@ -140,6 +140,7 @@ enum class PhysicsEventType {
     KickbackSaved,
     WallHit,
     FlipperHit,
+    CenterPostHit,
     PlungerStrike,
     BallLaunched,
     BallDrained
@@ -197,6 +198,11 @@ public:
     bool hasBallInPlunger() const;
     QPointF saucerCenter() const { return m_saucerCenter; }
     double saucerRadius() const { return m_saucerRadius; }
+    QPointF centerPostPos() const { return m_centerPostPos; }
+    double centerPostRadius() const { return m_centerPostRadius; }
+    double centerPostFlash() const { return m_centerPostFlash; }
+    double leftInlaneFlash() const { return m_inlaneFlash[0]; }
+    double rightInlaneFlash() const { return m_inlaneFlash[1]; }
     double saucerGlow() const { return m_saucerGlow; }
     double rampGlow() const { return m_rampGlow; }
     double portalRampGlow() const { return m_portalRampGlow; }
@@ -235,6 +241,10 @@ private:
 
     QPointF m_saucerCenter{114.0, 246.0};
     double m_saucerRadius = 18.0;
+    QPointF m_centerPostPos{252.0, 928.0};
+    double m_centerPostRadius = 7.0;
+    double m_centerPostFlash = 0.0;
+    double m_inlaneFlash[2] = {0.0, 0.0};
     double m_saucerCooldown = 0.0;
     double m_saucerGlow = 0.0;
     double m_rampGlow = 0.0;

@@ -622,6 +622,12 @@ void Backend::handlePhysicsEvent(const PhysicsEvent &ev) {
             m_gamepad.rumble(0.14f, 0.30f, 38);
         break;
 
+    case PhysicsEventType::CenterPostHit:
+        awardPoints(1500);
+        m_audio.playSfx(SoundEffect::Slingshot, 0.45f, 1.35f);
+        m_gamepad.rumble(0.24f, 0.42f, 48);
+        break;
+
     case PhysicsEventType::WallHit:
         if (ev.speed > 420.0)
             m_audio.playSfx(SoundEffect::FlipperDown, 0.18f, 1.3f);

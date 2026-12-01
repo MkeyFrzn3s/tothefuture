@@ -49,6 +49,15 @@ private:
     void drawPortalRampDynamic(QPainter *p, const QColor &accent, const QColor &cyan) const;
     void drawSpinner(QPainter *p, const QColor &accent, const QColor &cyan) const;
     void drawChromePost(QPainter *p, QPointF pos, double radius, const QColor &accent) const;
+    void drawCircleInsert(QPainter *p, QPointF center, double radius, const QColor &color,
+                          double litIntensity, const QString &label = {}) const;
+    void drawPillInsert(QPainter *p, QRectF rect, const QColor &color, double litIntensity,
+                        const QString &label) const;
+    void drawArrowInsert(QPainter *p, QPointF center, double angleDeg, double size,
+                         const QColor &color, double litIntensity) const;
+    void drawRubberSlingshot(QPainter *p, QPointF p0, QPointF p1, QPointF p2,
+                             const QColor &accent, double flash) const;
+    void drawCenterPost(QPainter *p, const QColor &accent) const;
     void drawFlipper(QPainter *p, const struct Flipper &f, const QColor &accent) const;
     void drawBall(QPainter *p, const struct PinballBall &b, const QColor &accent) const;
     void drawLightningOverlay(QPainter *p, const QColor &accent, const QColor &cyan) const;
