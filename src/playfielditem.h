@@ -39,6 +39,8 @@ private:
                            const QColor &accent, const QColor &cyan, const QString &era);
     void drawBackgroundArt(QPainter *p, const QColor &accent, const QColor &cyan, const QString &era) const;
     void drawBallChannels(QPainter *p, const QColor &accent, const QColor &cyan) const;
+    void drawCabinetAndApron(QPainter *p, const QColor &accent, const QColor &cyan) const;
+    void drawChannelEntrancesStatic(QPainter *p, const QColor &accent, const QColor &cyan, const QString &era) const;
     void drawTimeSectorStatic(QPainter *p, const QColor &accent, const QColor &cyan, const QString &era) const;
     void drawStaticRailsAndPosts(QPainter *p, const QColor &accent) const;
     void drawCybertruckOverlay(QPainter *p, const QColor &accent, const QColor &cyan, int speedMph) const;
@@ -54,9 +56,9 @@ private:
     void drawPillInsert(QPainter *p, QRectF rect, const QColor &color, double litIntensity,
                         const QString &label) const;
     void drawArrowInsert(QPainter *p, QPointF center, double angleDeg, double size,
-                         const QColor &color, double litIntensity) const;
+                         const QColor &color, double litIntensity, const QString &label = {}) const;
     void drawRubberSlingshot(QPainter *p, QPointF p0, QPointF p1, QPointF p2,
-                             const QColor &accent, double flash) const;
+                             const QColor &accent, double flash, bool mirrored) const;
     void drawCenterPost(QPainter *p, const QColor &accent) const;
     void drawFlipper(QPainter *p, const struct Flipper &f, const QColor &accent) const;
     void drawBall(QPainter *p, const struct PinballBall &b, const QColor &accent) const;
@@ -66,6 +68,7 @@ private:
     QColor m_accent{"#FFD60A"};
     int m_cornerRadius = 0;
     QImage m_bgArt;
+    QImage m_slingshotArt;
 
     // Pre-rendered static playfield layer (rebuilt only on resize/theme/era change)
     // so 60 FPS gameplay blits at <1ms instead of re-rasterizing the full table!

@@ -237,17 +237,21 @@ private slots:
 
     void physicsCenterPostBouncesCenterBallAndAllowsSideDrain() {
         PinballPhysics phys;
+        // Center post sits deep in the drain throat (lower than the flipper tips) so it never feels overly generous.
+        QVERIFY(phys.centerPostPos().y() >= 944.0);
+        QVERIFY(phys.centerPostRadius() <= 6.0);
+
         PinballBall b;
         b.id = 1;
         b.x = 252.0;
-        b.y = 885.0;
+        b.y = 895.0;
         b.vy = 320.0;
         b.inPlungerLane = false;
         phys.mutableBalls().append(b);
 
         bool postHit = false;
         double minVy = 320.0;
-        for (int i = 0; i < 20; ++i) {
+        for (int i = 0; i < 24; ++i) {
             for (const auto &ev : phys.step(1.0 / 60.0))
                 if (ev.type == PhysicsEventType::CenterPostHit)
                     postHit = true;
@@ -258,11 +262,11 @@ private slots:
         // Dead-center drain ball must bounce upward off the rubber center post!
         QVERIFY(minVy < -150.0);
 
-        // Off-center ball heading through the left gap beside the post must drain cleanly (no jam).
+        // Slightly off-center ball (x = 234) heading through the gap beside the post must drain cleanly.
         phys.clearBalls();
         PinballBall drain;
         drain.id = 2;
-        drain.x = 232.0;
+        drain.x = 234.0;
         drain.y = 895.0;
         drain.vy = 260.0;
         drain.inPlungerLane = false;
@@ -275,6 +279,31 @@ private slots:
                     drained = true;
         }
         QVERIFY(drained);
+    }
+
+    void channelStreakAndSpeedReward() {
+        QTemporaryDir dir;
+        Backend slowBackend(dir.filePath("s1.json"), dir.path(), false);
+        Backend fastBackend(dir.filePath("s2.json"), dir.path(), false);
+        slowBackend.startGame();
+        fastBackend.startGame();
+
+        // Faster shot speed on the exact same channel must award a substantially higher score!
+        slowBackend.handlePhysicsEvent({PhysicsEventType::LeftOrbitPass, 0, 48, 220, 320.0});
+        fastBackend.handlePhysicsEvent({PhysicsEventType::LeftOrbitPass, 0, 48, 220, 960.0});
+        QVERIFY2(fastBackend.score() > slowBackend.score() + 40000,
+                 qPrintable(QString("Fast=%1 Slow=%2").arg(fastBackend.score()).arg(slowBackend.score())));
+
+        // 1 -> 2 -> 3 progressive streak awards 3/3 Overdrive (+150k + bonus multiplier) and resets streak to 0!
+        QCOMPARE(fastBackend.orbitStreak(), 1);
+        const int prevMult = fastBackend.bonusMultiplier();
+        fastBackend.handlePhysicsEvent({PhysicsEventType::LeftOrbitPass, 0, 48, 220, 720.0});
+        QCOMPARE(fastBackend.orbitStreak(), 2);
+        const double beforeOverdrive = fastBackend.score();
+        fastBackend.handlePhysicsEvent({PhysicsEventType::LeftOrbitPass, 0, 48, 220, 950.0});
+        QCOMPARE(fastBackend.orbitStreak(), 0);
+        QCOMPARE(fastBackend.bonusMultiplier(), prevMult + 1);
+        QVERIFY(fastBackend.score() >= beforeOverdrive + 250000);
     }
 
     void physicsInlaneSlidesSmoothlyWithoutSticking() {

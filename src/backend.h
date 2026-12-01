@@ -104,6 +104,9 @@ public:
     double lightningFlash() const { return m_lightningFlash; }
     double timeJumpFlash() const { return m_timeJumpFlash; }
     double fluxPulse() const { return m_fluxPulse; }
+    int orbitStreak() const { return m_orbitStreak; }
+    int cyberRampStreak() const { return m_cyberRampStreak; }
+    int portalRampStreak() const { return m_portalRampStreak; }
 
     Q_INVOKABLE void startGame();
     Q_INVOKABLE void togglePause();
@@ -204,6 +207,9 @@ private:
     double m_lightningFlash = 0.0;
     double m_timeJumpFlash = 0.0;
     double m_fluxPulse = 0.0;
+    int m_orbitStreak = 0;
+    int m_cyberRampStreak = 0;
+    int m_portalRampStreak = 0;
 
     bool m_leftHeld = false;
     bool m_rightHeld = false;

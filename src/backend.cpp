@@ -90,6 +90,9 @@ void Backend::startGame() {
     m_nextBallDelay = 0.0;
     m_lightningFlash = 0.0;
     m_timeJumpFlash = 0.0;
+    m_orbitStreak = 0;
+    m_cyberRampStreak = 0;
+    m_portalRampStreak = 0;
 
     m_gameState = "playing";
     m_physics.spawnBallInPlunger();
@@ -504,21 +507,42 @@ void Backend::handlePhysicsEvent(const PhysicsEvent &ev) {
     case PhysicsEventType::LeftOrbitPass: {
         m_comboCount = std::min(5, m_comboCount + 1);
         m_comboTimer = 6.0;
-        const long long pts = 18000LL * m_comboCount;
-        awardPoints(pts);
-        boostSpeed(24.0);
-        m_audio.playSfx(SoundEffect::RampShot, 0.72f, 0.92f + 0.06f * m_comboCount);
-        m_gamepad.rumble(0.45f, 0.65f, 140);
+        const int shotMph = qBound(28, static_cast<int>(std::round(ev.speed * 0.095)), 99);
+        const long long speedBonus = (shotMph >= 88) ? (shotMph * 1000LL) : (shotMph * 400LL);
+        m_orbitStreak++;
+        const bool overdrive = (m_orbitStreak >= 3);
+        const int shownStreak = m_orbitStreak;
+        if (overdrive)
+            m_orbitStreak = 0;
+
+        const long long basePts = 18000LL * m_comboCount + speedBonus;
+        const long long overdrivePts = overdrive ? (150000LL * m_storyLoop) : 0LL;
+        awardPoints(basePts + overdrivePts);
+        if (overdrive) {
+            m_bonusMultiplier = std::min(8, m_bonusMultiplier + 1);
+            m_timeJumpFlash = 0.85;
+        }
+        boostSpeed(20.0 + shotMph * 0.14);
+        m_audio.playSfx(overdrive ? SoundEffect::ChapterComplete : SoundEffect::RampShot,
+                        overdrive ? 0.92f : 0.75f, 0.92f + 0.08f * shownStreak);
+        m_gamepad.rumble(overdrive ? 0.78f : 0.45f, overdrive ? 0.92f : 0.65f, overdrive ? 240 : 140);
         if (m_storyChapter == 5 && m_multiballActive) {
             const long long jackpot = 500000LL * m_storyLoop;
             awardPoints(jackpot, false);
             m_lightningFlash = 0.85;
             m_audio.playSfx(SoundEffect::Lightning, 0.95f);
             m_gamepad.rumble(1.0f, 0.95f, 360);
-            showBanner(tr("1.21 GW JACKPOT!"), tr("+%1 • Orbit Strike").arg(jackpot), 2.3);
+            showBanner(tr("1.21 GW JACKPOT!"),
+                       tr("+%1 • %2 MPH Orbit Strike").arg(jackpot + speedBonus).arg(shotMph), 2.3);
             advanceStoryProgress(1);
+        } else if (overdrive) {
+            showBanner(tr("ORBIT 3/3 OVERDRIVE • %1 MPH!").arg(shotMph),
+                       tr("+%1 • %2x Bonus Multiplier").arg(basePts + overdrivePts).arg(m_bonusMultiplier), 2.3);
+            if (m_storyChapter == 1 || m_storyChapter == 3)
+                advanceStoryProgress(1);
         } else {
-            showBanner(tr("88 MPH SPEED TRAP • %1x COMBO").arg(m_comboCount), tr("+%1").arg(pts), 1.6);
+            showBanner(tr("ORBIT %1/3 • %2 MPH").arg(shownStreak).arg(shotMph),
+                       tr("+%1 (+%2 Speed Bonus)").arg(basePts).arg(speedBonus), 1.8);
             if (m_storyChapter == 1 || m_storyChapter == 3)
                 advanceStoryProgress(1);
         }
@@ -528,11 +552,25 @@ void Backend::handlePhysicsEvent(const PhysicsEvent &ev) {
     case PhysicsEventType::CybertruckRampShot: {
         m_comboCount = std::min(5, m_comboCount + 1);
         m_comboTimer = 6.5;
-        const long long pts = 35000LL * m_comboCount;
-        awardPoints(pts);
-        boostSpeed(30.0);
-        m_audio.playSfx(SoundEffect::RampShot, 0.95f, 1.0f + 0.06f * m_comboCount);
-        m_gamepad.rumble(0.68f, 0.88f, 220);
+        const int shotMph = qBound(28, static_cast<int>(std::round(ev.speed * 0.095)), 99);
+        const long long speedBonus = (shotMph >= 88) ? (shotMph * 1000LL) : (shotMph * 400LL);
+        m_cyberRampStreak++;
+        const bool overdrive = (m_cyberRampStreak >= 3);
+        const int shownStreak = m_cyberRampStreak;
+        if (overdrive)
+            m_cyberRampStreak = 0;
+
+        const long long basePts = 35000LL * m_comboCount + speedBonus;
+        const long long overdrivePts = overdrive ? (150000LL * m_storyLoop) : 0LL;
+        awardPoints(basePts + overdrivePts);
+        if (overdrive) {
+            m_bonusMultiplier = std::min(8, m_bonusMultiplier + 1);
+            m_timeJumpFlash = 0.9;
+        }
+        boostSpeed(24.0 + shotMph * 0.16);
+        m_audio.playSfx(overdrive ? SoundEffect::ChapterComplete : SoundEffect::RampShot,
+                        0.95f, 0.96f + 0.08f * shownStreak);
+        m_gamepad.rumble(overdrive ? 0.88f : 0.68f, overdrive ? 0.96f : 0.88f, overdrive ? 280 : 220);
 
         if (m_storyChapter == 5 && m_multiballActive) {
             const long long jackpot = 500000LL * m_storyLoop;
@@ -540,10 +578,17 @@ void Backend::handlePhysicsEvent(const PhysicsEvent &ev) {
             m_lightningFlash = 1.0;
             m_audio.playSfx(SoundEffect::Lightning, 1.0f);
             m_gamepad.rumble(1.0f, 1.0f, 400);
-            showBanner(tr("CYBERTRUCK JACKPOT!"), tr("+%1 • 1.21 GW Surge").arg(jackpot), 2.4);
+            showBanner(tr("CYBERTRUCK JACKPOT!"),
+                       tr("+%1 • %2 MPH Surge").arg(jackpot + speedBonus).arg(shotMph), 2.4);
             advanceStoryProgress(1);
+        } else if (overdrive) {
+            showBanner(tr("CYBER RAMP 3/3 OVERDRIVE • %1 MPH!").arg(shotMph),
+                       tr("+%1 • %2x Bonus Multiplier").arg(basePts + overdrivePts).arg(m_bonusMultiplier), 2.4);
+            if (m_storyChapter == 1 || m_storyChapter == 4)
+                advanceStoryProgress(1);
         } else {
-            showBanner(tr("CYBERTRUCK RAMP • %1x COMBO").arg(m_comboCount), tr("+%1").arg(pts), 2.0);
+            showBanner(tr("CYBERTRUCK RAMP %1/3 • %2 MPH").arg(shownStreak).arg(shotMph),
+                       tr("+%1 (+%2 Speed Bonus)").arg(basePts).arg(speedBonus), 2.0);
             if (m_storyChapter == 1 || m_storyChapter == 4)
                 advanceStoryProgress(1);
         }
@@ -555,28 +600,46 @@ void Backend::handlePhysicsEvent(const PhysicsEvent &ev) {
         m_comboTimer = 7.0;
         m_eraWarpTimer = 15.0;
         m_timeJumpFlash = 0.95;
-        boostSpeed(32.0);
+        const int shotMph = qBound(28, static_cast<int>(std::round(ev.speed * 0.095)), 99);
+        const long long speedBonus = (shotMph >= 88) ? (shotMph * 1000LL) : (shotMph * 400LL);
+        m_portalRampStreak++;
+        const bool overdrive = (m_portalRampStreak >= 3);
+        const int shownStreak = m_portalRampStreak;
+        if (overdrive)
+            m_portalRampStreak = 0;
+        boostSpeed(26.0 + shotMph * 0.16);
 
         // Toggle between 1955 PAST (Chapters 1-2) and 2085 FUTURE (Chapters 3-5)
         // to visually warp the table and connect the ramp straight to the story!
         const bool toFuture = (m_storyChapter >= 3) || (m_timeEra == "1955");
         m_timeEra = toFuture ? "2085" : "1955";
-        m_audio.playSfx(SoundEffect::RampShot, 0.95f, toFuture ? 1.18f : 0.88f);
-        m_gamepad.rumble(0.75f, 0.92f, 260);
+        m_audio.playSfx(overdrive ? SoundEffect::ChapterComplete : SoundEffect::RampShot,
+                        0.95f, toFuture ? 1.18f : 0.88f);
+        m_gamepad.rumble(overdrive ? 0.92f : 0.75f, 0.95f, overdrive ? 300 : 260);
 
         if (m_storyChapter == 5 && m_multiballActive) {
             const long long jackpot = 750000LL * m_storyLoop;
-            awardPoints(jackpot, false);
+            awardPoints(jackpot + speedBonus, false);
             m_lightningFlash = 1.0;
             m_audio.playSfx(SoundEffect::Lightning, 1.0f);
             m_gamepad.rumble(1.0f, 1.0f, 420);
-            showBanner(tr("TIME PORTAL SUPER JACKPOT!"), tr("+%1 • Era %2").arg(jackpot).arg(m_timeEra), 2.6);
+            showBanner(tr("TIME PORTAL SUPER JACKPOT!"),
+                       tr("+%1 • %2 MPH • Era %3").arg(jackpot + speedBonus).arg(shotMph).arg(m_timeEra), 2.6);
             advanceStoryProgress(1);
+        } else if (overdrive) {
+            const long long totalPts = 40000LL * m_comboCount + speedBonus + 150000LL * m_storyLoop;
+            awardPoints(totalPts);
+            m_bonusMultiplier = std::min(8, m_bonusMultiplier + 1);
+            showBanner(tr("PORTAL 3/3 OVERDRIVE • %1 MPH!").arg(shotMph),
+                       tr("+%1 • Era %2 • %3x Bonus").arg(totalPts).arg(m_timeEra).arg(m_bonusMultiplier), 2.5);
+            if (m_storyChapter == 1 || m_storyChapter == 3)
+                advanceStoryProgress(1);
         } else {
-            const long long pts = 40000LL * m_comboCount;
+            const long long pts = 40000LL * m_comboCount + speedBonus;
             awardPoints(pts);
-            showBanner(toFuture ? tr("WARPED TO 2085 FUTURE!") : tr("WARPED TO 1955 PAST!"),
-                       tr("+%1 • Ready Upper Flipper Combo!").arg(pts), 2.4);
+            showBanner(toFuture ? tr("2085 FUTURE %1/3 • %2 MPH").arg(shownStreak).arg(shotMph)
+                                : tr("1955 PAST %1/3 • %2 MPH").arg(shownStreak).arg(shotMph),
+                       tr("+%1 (+%2 Speed) • Upper Flipper Ready!").arg(pts).arg(speedBonus), 2.3);
             if (m_storyChapter == 1 || m_storyChapter == 3)
                 advanceStoryProgress(1);
         }

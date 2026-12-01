@@ -241,8 +241,8 @@ private:
 
     QPointF m_saucerCenter{114.0, 246.0};
     double m_saucerRadius = 18.0;
-    QPointF m_centerPostPos{252.0, 928.0};
-    double m_centerPostRadius = 7.0;
+    QPointF m_centerPostPos{252.0, 948.0};
+    double m_centerPostRadius = 5.5;
     double m_centerPostFlash = 0.0;
     double m_inlaneFlash[2] = {0.0, 0.0};
     double m_saucerCooldown = 0.0;
