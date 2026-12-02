@@ -111,6 +111,20 @@ void PinballPhysics::buildGeometry() {
     // the top rollovers while leaving a wide-open (>45px) highway above the Clock Tower.
     addArcWalls({160.0, 248.0}, 92.0, 118.0, -152.0, -110.0, 10, 0.34);
 
+    // Top-left one-way arch gate (authentic Williams/Stern rollover gate!):
+    // Left Orbit flipper shots pass freely up-right into F-L-X, while launched
+    // plunger balls traveling right-to-left bank cleanly down into the F-L-X
+    // Skill Shot lanes & Tesla Bumpers instead of flying straight to the Clock Tower!
+    {
+        WallSegment topGate;
+        topGate.a = {152.0, 45.0};
+        topGate.b = {164.0, 104.0};
+        topGate.restitution = 0.28;
+        topGate.oneWay = true;
+        topGate.passNormal = {0.978, -0.210};
+        m_walls.append(topGate);
+    }
+
     // Top F-L-X arcade rollover lane dividers following the curved upper arch contour
     // with flared outer entry funnels for graceful arcade ball capture!
     m_walls.append({{164.0, 104.0}, {174.0, 122.0}, 0.32});
@@ -133,9 +147,10 @@ void PinballPhysics::buildGeometry() {
         {2, {334.0, 296.0}, 26.0, 540.0, 0.0},
     };
 
-    // Clock Tower saucer deflector guide (compact upper hood with generous
-    // clearance on all sides so balls can never pinch in the upper-left).
-    addArcWalls(m_saucerCenter, 30.0, 30.0, -135.0, -45.0, 6, 0.34);
+    // Clock Tower saucer deflector roof (covers top -158..-32 deg so balls
+    // falling straight down from launches glance off into the bumpers/spinner,
+    // while intentional upward flipper shots lock smoothly from below!).
+    addArcWalls(m_saucerCenter, 29.0, 29.0, -158.0, -32.0, 8, 0.36);
 
     // Semi-enclosed Upper "TIME SECTOR" bulkhead & Cybertruck Steel Ramp mouth:
     // Top ramp guide slopes down-right; lower guide continues seamlessly across
@@ -210,10 +225,10 @@ void PinballPhysics::buildGeometry() {
         {4, "U",  {162.0, 448.0}, {184.0, 457.0}, 0.0, 0.0, true,  false},
     };
 
-    // Rubber-clad side outlane guard deflectors deflect glancing side shots back
-    // toward the inlanes instead of funneling every sideways bounce into the outlanes!
-    m_walls.append({{18.0, 650.0}, {30.0, 682.0}, 0.28});
-    m_walls.append({{486.0, 646.0}, {472.0, 678.0}, 0.28});
+    // Subtle rubber-clad side deflectors above the outlanes: tame wild horizontal
+    // bounces while leaving a clean, fair ~29px physical side channel opening!
+    m_walls.append({{18.0, 636.0}, {25.0, 662.0}, 0.28});
+    m_walls.append({{486.0, 632.0}, {479.0, 658.0}, 0.28});
 
     // Outlane / Inlane dividers (left divider starts slightly lower so the Flux
     // Kickback shoots cleanly diagonally into the center playfield).
@@ -441,8 +456,11 @@ bool PinballPhysics::releasePlunger(double strength) {
 
     // Begin physical upward spring return of the plunger striker head; a ball
     // is launched ONLY if it physically contacts the rising striker tip!
+    // Tuned for Gravity=1050 so medium-to-strong pulls drop naturally across
+    // the F-L-X Skill Shot lanes and Tesla Bumpers instead of always flying
+    // all the way over to the Clock Tower.
     m_plungerLaunchPower = power;
-    m_plungerVel = -(820.0 + power * 1020.0);
+    m_plungerVel = -(1160.0 + power * 420.0);
     m_plungerSnapping = true;
     return true;
 }
@@ -799,13 +817,15 @@ void PinballPhysics::stepBallPhysics(PinballBall &ball, double dt, QVector<Physi
         if (ball.y + ball.radius >= contactY) {
             ball.y = contactY - ball.radius;
             if (m_plungerSnapping && m_plungerVel < -120.0) {
-                ball.vy = m_plungerVel + (randUnit() - 0.5) * 28.0;
-                ball.vx = (randUnit() - 0.5) * 14.0;
+                // Realistic slight mechanical spring-release variance so repeated
+                // plunges naturally explore X, L, and F skill-shot lanes.
+                ball.vy = m_plungerVel + (randUnit() - 0.5) * 64.0;
+                ball.vx = (randUnit() - 0.5) * 18.0;
                 emitSparks(ball.x, contactY, 10, 220.0, true);
                 events.append({PhysicsEventType::PlungerStrike, ball.id, ball.x, contactY, m_plungerLaunchPower});
-                // Striker transfers its momentum into the ball and completes its stroke.
-                m_plungerHeadY = TableMetrics::PlungerRestY;
-                m_plungerVel = 0.0;
+                // Striker transfers its momentum into the ball and recoils slightly.
+                m_plungerHeadY = TableMetrics::PlungerRestY + 4.0;
+                m_plungerVel = 180.0;
                 m_plungerSnapping = false;
             } else if (ball.vy > 0.0) {
                 ball.vy = -ball.vy * 0.22;
@@ -1069,10 +1089,19 @@ QVector<PhysicsEvent> PinballPhysics::step(double dt) {
     if (clampedDt <= 0.0)
         return events;
 
-    // Spring plunger compression while Space is held.
+    // Spring plunger compression while Space is held, or damped spring recoil settle.
     if (m_plungerHeld) {
         m_plungerPull = std::min(1.0, m_plungerPull + clampedDt * 1.15);
         m_plungerHeadY = TableMetrics::PlungerRestY + m_plungerPull * TableMetrics::PlungerMaxPull;
+    } else if (!m_plungerSnapping && (std::abs(m_plungerHeadY - TableMetrics::PlungerRestY) > 0.1 || std::abs(m_plungerVel) > 1.0)) {
+        const double disp = m_plungerHeadY - TableMetrics::PlungerRestY;
+        m_plungerVel += (-320.0 * disp - 18.0 * m_plungerVel) * clampedDt;
+        m_plungerHeadY = qBound(TableMetrics::PlungerRestY - 5.0, m_plungerHeadY + m_plungerVel * clampedDt,
+                                TableMetrics::PlungerRestY + TableMetrics::PlungerMaxPull);
+        if (std::abs(m_plungerHeadY - TableMetrics::PlungerRestY) < 0.15 && std::abs(m_plungerVel) < 4.0) {
+            m_plungerHeadY = TableMetrics::PlungerRestY;
+            m_plungerVel = 0.0;
+        }
     }
 
     // Decay visual flashes, cooldowns, and cabinet nudge shake.

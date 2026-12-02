@@ -195,132 +195,112 @@ ApplicationWindow {
             anchors.margins: 8
             spacing: 8
 
-            // Top Dot-Matrix Display (DMD) HUD
+            // Classic 1990s Williams/Stern Arcade Speaker Panel & ColorDMD Display
             Rectangle {
                 Layout.fillWidth: true
-                implicitHeight: 96
-                color: "#11141c"
+                implicitHeight: 112
                 radius: theme.radius
-                border.color: Qt.rgba(Qt.color(theme.accent).r, Qt.color(theme.accent).g, Qt.color(theme.accent).b, 0.45)
-                border.width: 1
+                border.color: Qt.rgba(Qt.color(theme.accent).r, Qt.color(theme.accent).g, Qt.color(theme.accent).b, 0.55)
+                border.width: 1.5
+                gradient: Gradient {
+                    GradientStop { position: 0.0; color: "#202736" }
+                    GradientStop { position: 0.5; color: "#121722" }
+                    GradientStop { position: 1.0; color: "#0b0e15" }
+                }
 
-                ColumnLayout {
+                // Reusable perforated circular arcade speaker grille component.
+                component SpeakerGrille: Item {
+                    implicitWidth: 64
+                    implicitHeight: 86
+                    Rectangle {
+                        anchors.centerIn: parent
+                        width: 58
+                        height: 58
+                        radius: 29
+                        color: "#090c12"
+                        border.color: "#43536d"
+                        border.width: 2
+                        Canvas {
+                            anchors.fill: parent
+                            anchors.margins: 4
+                            onPaint: {
+                                var ctx = getContext("2d")
+                                ctx.clearRect(0, 0, width, height)
+                                var cx = width * 0.5
+                                var cy = height * 0.5
+                                ctx.fillStyle = "#1c2434"
+                                for (var r = 6; r <= 20; r += 6) {
+                                    var count = Math.max(6, Math.round(r * 1.45))
+                                    for (var i = 0; i < count; ++i) {
+                                        var a = (i / count) * Math.PI * 2
+                                        ctx.beginPath()
+                                        ctx.arc(cx + Math.cos(a) * r, cy + Math.sin(a) * r, 1.5, 0, Math.PI * 2)
+                                        ctx.fill()
+                                    }
+                                }
+                                ctx.beginPath()
+                                ctx.arc(cx, cy, 4.5, 0, Math.PI * 2)
+                                ctx.fillStyle = "#263144"
+                                ctx.fill()
+                            }
+                        }
+                    }
+                    // 4 subtle machined cabinet rivets around speaker grille.
+                    Repeater {
+                        model: [{x: 4, y: 8}, {x: 54, y: 8}, {x: 4, y: 72}, {x: 54, y: 72}]
+                        delegate: Rectangle {
+                            required property var modelData
+                            x: modelData.x
+                            y: modelData.y
+                            width: 5
+                            height: 5
+                            radius: 2.5
+                            color: "#52637d"
+                            border.color: "#080b11"
+                            border.width: 1
+                        }
+                    }
+                }
+
+                RowLayout {
                     anchors.fill: parent
-                    anchors.margins: 10
-                    spacing: 4
+                    anchors.margins: 7
+                    spacing: 8
 
-                    RowLayout {
+                    SpeakerGrille {
+                        visible: win.width >= 500
+                    }
+
+                    // Recessed Beveled ColorDMD Plasma Glass Housing
+                    Rectangle {
                         Layout.fillWidth: true
-                        spacing: 12
+                        Layout.fillHeight: true
+                        color: "#05070c"
+                        radius: Math.min(6, theme.radius + 2)
+                        border.color: "#3f4f69"
+                        border.width: 2
 
-                        // Score & High Score
+                        DmdDisplayItem {
+                            anchors.fill: parent
+                            anchors.margins: 3
+                            gameBackend: backend
+                            accent: theme.accent
+                        }
+                    }
+
+                    // Right Arcade Speaker + Backlit Utility Pushbuttons (A / ?)
+                    RowLayout {
+                        spacing: 6
+                        SpeakerGrille {
+                            visible: win.width >= 560
+                        }
                         ColumnLayout {
-                            spacing: 0
-                            Label {
-                                text: win.formatNumber(backend.score)
-                                font.family: "monospace"
-                                font.pixelSize: 28
-                                font.bold: true
-                                color: theme.accent
-                            }
-                            Label {
-                                text: qsTr("HIGH %1").arg(win.formatNumber(backend.highScore))
-                                font.family: "monospace"
-                                font.pixelSize: 11
-                                color: "#8e9bb4"
-                            }
-                        }
-
-                        Item { Layout.fillWidth: true }
-
-                        // Live badges (Era, Multiplier, Bonus, Ball)
-                        RowLayout {
-                            spacing: 6
-
-                            Rectangle {
-                                radius: Math.min(4, theme.radius)
-                                color: "#1c2230"
-                                border.color: backend.timeEra === "2085" ? "#38E8FF"
-                                            : backend.timeEra === "1955" ? "#FF9500"
-                                                                         : theme.accent
-                                border.width: 1
-                                implicitWidth: eraText.implicitWidth + 12
-                                implicitHeight: 22
-                                Label {
-                                    id: eraText
-                                    anchors.centerIn: parent
-                                    text: backend.timeEra
-                                    font.family: "monospace"
-                                    font.pixelSize: 11
-                                    font.bold: true
-                                    color: backend.timeEra === "2085" ? "#38E8FF"
-                                         : backend.timeEra === "1955" ? "#FF9500"
-                                                                      : theme.accent
-                                }
-                            }
-
-                            Rectangle {
-                                visible: backend.playfieldMultiplier > 1
-                                radius: Math.min(4, theme.radius)
-                                color: theme.accent
-                                implicitWidth: pfMultText.implicitWidth + 12
-                                implicitHeight: 22
-                                Label {
-                                    id: pfMultText
-                                    anchors.centerIn: parent
-                                    text: qsTr("%1x TABLE").arg(backend.playfieldMultiplier)
-                                    font.family: "monospace"
-                                    font.pixelSize: 11
-                                    font.bold: true
-                                    color: theme.accentForeground
-                                }
-                            }
-
-                            Rectangle {
-                                radius: Math.min(4, theme.radius)
-                                color: "#1c2230"
-                                border.color: theme.accent
-                                border.width: 1
-                                implicitWidth: bonusText.implicitWidth + 12
-                                implicitHeight: 22
-                                Label {
-                                    id: bonusText
-                                    anchors.centerIn: parent
-                                    text: qsTr("%1x BONUS").arg(backend.bonusMultiplier)
-                                    font.family: "monospace"
-                                    font.pixelSize: 11
-                                    font.bold: true
-                                    color: "#e5ecf8"
-                                }
-                            }
-
-                            Rectangle {
-                                radius: Math.min(4, theme.radius)
-                                color: "#1c2230"
-                                implicitWidth: ballText.implicitWidth + 12
-                                implicitHeight: 22
-                                Label {
-                                    id: ballText
-                                    anchors.centerIn: parent
-                                    text: backend.extraBalls > 0
-                                          ? qsTr("BALL %1/%2 (+%3)").arg(backend.ball).arg(backend.maxBalls).arg(backend.extraBalls)
-                                          : qsTr("BALL %1/%2").arg(backend.ball).arg(backend.maxBalls)
-                                    font.family: "monospace"
-                                    font.pixelSize: 11
-                                    font.bold: true
-                                    color: "#ffffff"
-                                }
-                            }
-                        }
-
-                        // Compact utility buttons
-                        RowLayout {
                             spacing: 6
                             Button {
                                 id: audioBtn
                                 text: "A"
                                 implicitWidth: 28
-                                implicitHeight: 24
+                                implicitHeight: 36
                                 leftPadding: 0
                                 rightPadding: 0
                                 topPadding: 0
@@ -337,9 +317,9 @@ ApplicationWindow {
                                 }
                                 background: Rectangle {
                                     radius: Math.min(4, theme.radius)
-                                    color: audioBtn.hovered ? theme.accent : "#1c2230"
-                                    border.color: "#38445c"
-                                    border.width: 1
+                                    color: audioBtn.hovered ? theme.accent : "#1a2232"
+                                    border.color: "#435470"
+                                    border.width: 1.2
                                 }
                                 onClicked: { win.helpVisible = false; win.audioVisible = !win.audioVisible; root.forceActiveFocus() }
                                 ToolTip.visible: hovered
@@ -349,7 +329,7 @@ ApplicationWindow {
                                 id: helpBtn
                                 text: "?"
                                 implicitWidth: 28
-                                implicitHeight: 24
+                                implicitHeight: 36
                                 leftPadding: 0
                                 rightPadding: 0
                                 topPadding: 0
@@ -366,45 +346,14 @@ ApplicationWindow {
                                 }
                                 background: Rectangle {
                                     radius: Math.min(4, theme.radius)
-                                    color: helpBtn.hovered ? theme.accent : "#1c2230"
-                                    border.color: "#38445c"
-                                    border.width: 1
+                                    color: helpBtn.hovered ? theme.accent : "#1a2232"
+                                    border.color: "#435470"
+                                    border.width: 1.2
                                 }
                                 onClicked: { win.audioVisible = false; win.helpVisible = !win.helpVisible; root.forceActiveFocus() }
                                 ToolTip.visible: hovered
                                 ToolTip.text: qsTr("Keyboard shortcuts (?)")
                             }
-                        }
-                    }
-
-                    // Story Mission Strip
-                    RowLayout {
-                        Layout.fillWidth: true
-                        spacing: 10
-
-                        Label {
-                            text: backend.storyLoop > 1
-                                  ? qsTr("LOOP %1 • %2").arg(backend.storyLoop).arg(backend.storyTitle)
-                                  : backend.storyTitle
-                            font.pixelSize: 12
-                            font.bold: true
-                            color: "#e8eef9"
-                        }
-
-                        Label {
-                            Layout.fillWidth: true
-                            elide: Text.ElideRight
-                            text: backend.storyObjective
-                            font.pixelSize: 12
-                            color: "#9aa7c0"
-                        }
-
-                        Label {
-                            text: qsTr("%1 MPH").arg(backend.speedMph)
-                            font.family: "monospace"
-                            font.pixelSize: 12
-                            font.bold: true
-                            color: backend.speedMph >= 88 ? "#FF9500" : theme.accent
                         }
                     }
                 }

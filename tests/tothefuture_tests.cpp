@@ -314,14 +314,16 @@ private slots:
         backend.startGame();
         QCOMPARE(backend.sequenceStep(), 0);
 
-        // Step 1: Left Orbit arms Cybertruck Ramp next!
+        // Step 1: Left Orbit arms Cybertruck Ramp next and plays DMD sequence clip!
         backend.handlePhysicsEvent({PhysicsEventType::LeftOrbitPass, 0, 48, 220, 780.0});
         QCOMPARE(backend.sequenceStep(), 1);
         QVERIFY(backend.sequenceTimer() > 15.0);
+        QCOMPARE(backend.dmdClip(), QString("sequence"));
 
         // Step 2: Cybertruck Ramp arms Time Portal Ramp next!
         backend.handlePhysicsEvent({PhysicsEventType::CybertruckRampShot, 0, 96, 378, 860.0});
         QCOMPARE(backend.sequenceStep(), 2);
+        QCOMPARE(backend.dmdClip(), QString("sequence"));
 
         // Step 3: Time Portal Ramp completes the 3-step Time Sequence (+250k + table/bonus multipliers)!
         const int prevTableMult = backend.playfieldMultiplier();
@@ -332,6 +334,70 @@ private slots:
         QCOMPARE(backend.playfieldMultiplier(), prevTableMult + 1);
         QCOMPARE(backend.bonusMultiplier(), prevBonusMult + 1);
         QVERIFY(backend.score() >= beforeSeq + 300000);
+        QVERIFY(backend.dmdClip() == "sequence" || backend.dmdClip() == "chapter");
+        QVERIFY(backend.dmdTimer() > 2.5);
+    }
+
+    void physicsLaunchReachesTopLanesWithoutAlwaysLockingClock() {
+        int clockLocks = 0;
+        int rolloverOrBumperHits = 0;
+        QString diag;
+        const double pulls[4] = {0.55, 0.72, 0.88, 1.00};
+        for (double pull : pulls) {
+            PinballPhysics phys;
+            phys.spawnBallInPlunger();
+            phys.setPlungerAnalog(pull);
+            // Let the ball physically settle down onto the retracted plunger rubber tip.
+            for (int s = 0; s < 30; ++s)
+                phys.step(1.0 / 60.0);
+            phys.releasePlunger(pull);
+            bool hitClock = false;
+            bool hitTopAction = false;
+            double minX = 540.0, minY = 1000.0;
+            for (int f = 0; f < 130; ++f) {
+                for (const auto &ev : phys.step(1.0 / 60.0)) {
+                    if (ev.type == PhysicsEventType::ClockTowerSaucer && !hitTopAction)
+                        hitClock = true;
+                    if (ev.type == PhysicsEventType::RolloverHit || ev.type == PhysicsEventType::BumperHit)
+                        hitTopAction = true;
+                }
+                if (!phys.balls().isEmpty()) {
+                    minX = std::min(minX, phys.balls().first().x);
+                    minY = std::min(minY, phys.balls().first().y);
+                }
+            }
+            diag += QString("[p=%1 minX=%2 minY=%3 top=%4 clk=%5] ")
+                        .arg(pull, 0, 'f', 2).arg(minX, 0, 'f', 0).arg(minY, 0, 'f', 0)
+                        .arg(hitTopAction).arg(hitClock);
+            if (hitClock)
+                clockLocks++;
+            if (hitTopAction)
+                rolloverOrBumperHits++;
+        }
+        QVERIFY2(rolloverOrBumperHits >= 2,
+                 qPrintable(QString("Expected launches to hit top F-L-X/bumpers (%1/4): %2").arg(rolloverOrBumperHits).arg(diag)));
+        QVERIFY2(clockLocks <= 1,
+                 qPrintable(QString("Too many launches fell straight into Clock Tower (%1/4): %2").arg(clockLocks).arg(diag)));
+    }
+
+    void physicsSideOutlanesRemainFairlyOpen() {
+        // Right outlane ball falling cleanly down x=468 should pass into the right outlane without being blocked!
+        PinballPhysics phys;
+        PinballBall b;
+        b.id = 1;
+        b.x = 468.0;
+        b.y = 610.0;
+        b.vy = 260.0;
+        b.inPlungerLane = false;
+        phys.mutableBalls().append(b);
+
+        bool enteredRightOutlane = false;
+        for (int f = 0; f < 60; ++f) {
+            phys.step(1.0 / 60.0);
+            if (!phys.balls().isEmpty() && phys.balls().first().x > 450.0 && phys.balls().first().y > 720.0)
+                enteredRightOutlane = true;
+        }
+        QVERIFY2(enteredRightOutlane, "Right side outlane channel is too closed!");
     }
 
     void physicsInlaneSlidesSmoothlyWithoutSticking() {

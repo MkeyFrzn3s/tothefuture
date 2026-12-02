@@ -113,6 +113,11 @@ public:
     long long lastSpeedBonus() const { return m_lastSpeedBonus; }
     int lastSpeedChannel() const { return m_lastSpeedChannel; }
     double speedArrowTimer() const { return m_speedArrowTimer; }
+    QString dmdClip() const { return m_dmdClip; }
+    QString dmdTitle() const { return m_dmdTitle; }
+    QString dmdSubtitle() const { return m_dmdSubtitle; }
+    double dmdTimer() const { return m_dmdTimer; }
+    double dmdDuration() const { return m_dmdDuration; }
 
     Q_INVOKABLE void startGame();
     Q_INVOKABLE void togglePause();
@@ -155,6 +160,7 @@ private:
     void awardPoints(long long basePoints, bool applyPlayfieldMult = true);
     bool grantExtraBall();
     void showBanner(const QString &title, const QString &subtitle, double seconds = 2.4);
+    void triggerDmdClip(const QString &clip, const QString &title, const QString &subtitle, double seconds = 3.0);
     void boostSpeed(double deltaMph);
     bool advanceSequence(int channelId, int shotMph);
     void recordSpeedShot(int channelId, int shotMph, long long speedBonus);
@@ -224,6 +230,12 @@ private:
     long long m_lastSpeedBonus = 0;
     int m_lastSpeedChannel = -1;
     double m_speedArrowTimer = 0.0;
+
+    QString m_dmdClip;
+    QString m_dmdTitle;
+    QString m_dmdSubtitle;
+    double m_dmdTimer = 0.0;
+    double m_dmdDuration = 3.0;
 
     bool m_leftHeld = false;
     bool m_rightHeld = false;

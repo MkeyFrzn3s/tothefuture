@@ -600,6 +600,17 @@ void PlayfieldItem::drawBallChannels(QPainter *p, const QColor &accent, const QC
         // Brushed steel centerline ball wear-track inside shooter trough.
         p->setBrush(QColor(210, 230, 255, 24));
         p->drawRect(QRectF(501.0, 244.0, 8.0, 742.0));
+
+        // Precision etched Skill-Shot Plunger Pull Calibration Scale along shooter lane!
+        for (int i = 0; i <= 10; ++i) {
+            const double ty = TableMetrics::PlungerRestY + (TableMetrics::PlungerMaxPull * i) / 10.0;
+            const bool major = (i == 0 || i == 5 || i == 7 || i == 10);
+            const double tickW = major ? 7.5 : 4.0;
+            QColor tc = (i == 7) ? QColor("#38E8FF") : (i == 10 ? QColor("#FF9500") : QColor(200, 222, 250, major ? 150 : 75));
+            p->setPen(QPen(tc, major ? 1.4 : 0.9, Qt::SolidLine, Qt::RoundCap));
+            p->drawLine(QPointF(489.5, ty), QPointF(489.5 + tickW, ty));
+            p->drawLine(QPointF(521.5 - tickW, ty), QPointF(521.5, ty));
+        }
     }
 
     // 2. Top arch & Left Orbit 88 MPH physical curved channel.
@@ -1197,8 +1208,8 @@ void PlayfieldItem::drawStaticRailsAndPosts(QPainter *p, const QColor &accent) c
             (w.a == QPointF(336, 122) && w.b == QPointF(336, 162)))
             return true;
         // Side rubber outlane deflectors (rendered as molded silicone rubber bumpers below!).
-        if ((w.a == QPointF(18, 650) && w.b == QPointF(30, 682)) ||
-            (w.a == QPointF(486, 646) && w.b == QPointF(472, 678)))
+        if ((w.a == QPointF(18, 636) && w.b == QPointF(25, 662)) ||
+            (w.a == QPointF(486, 632) && w.b == QPointF(479, 658)))
             return true;
         return false;
     };
@@ -1326,20 +1337,20 @@ void PlayfieldItem::drawStaticRailsAndPosts(QPainter *p, const QColor &accent) c
         drawCurvedArcadeFin(f3, {346.0, 104.0}, {336.0, 162.0});
     }
 
-    // Molded ivory-silicone side-outlane guard deflectors (deflect glancing side shots inward!).
+    // Molded ivory-silicone side-outlane guard deflectors (subtle bump, fair ~29px opening!).
     for (const QPair<QPointF, QPointF> &def : QVector<QPair<QPointF, QPointF>>{
-             {{18.0, 650.0}, {30.0, 682.0}},
-             {{486.0, 646.0}, {472.0, 678.0}}}) {
+             {{18.0, 636.0}, {25.0, 662.0}},
+             {{486.0, 632.0}, {479.0, 658.0}}}) {
         p->setBrush(Qt::NoBrush);
-        p->setPen(QPen(QColor(0, 0, 0, 150), 11.5, Qt::SolidLine, Qt::RoundCap));
-        p->drawLine(def.first + QPointF(2.0, 2.5), def.second + QPointF(2.0, 2.5));
-        p->setPen(QPen(QColor("#141a26"), 10.0, Qt::SolidLine, Qt::RoundCap));
+        p->setPen(QPen(QColor(0, 0, 0, 145), 9.5, Qt::SolidLine, Qt::RoundCap));
+        p->drawLine(def.first + QPointF(1.5, 2.0), def.second + QPointF(1.5, 2.0));
+        p->setPen(QPen(QColor("#141a26"), 8.0, Qt::SolidLine, Qt::RoundCap));
         p->drawLine(def.first, def.second);
-        p->setPen(QPen(QColor("#dce4ef"), 6.2, Qt::SolidLine, Qt::RoundCap));
+        p->setPen(QPen(QColor("#dce4ef"), 5.0, Qt::SolidLine, Qt::RoundCap));
         p->drawLine(def.first, def.second);
-        p->setPen(QPen(QColor("#ffffff"), 1.6, Qt::SolidLine, Qt::RoundCap));
+        p->setPen(QPen(QColor("#ffffff"), 1.3, Qt::SolidLine, Qt::RoundCap));
         p->drawLine(def.first, def.second);
-        drawChromePost(p, def.second, 4.6, accent);
+        drawChromePost(p, def.second, 3.9, accent);
     }
 
     // Bolted chrome posts on inlane divider tips & Time Sector corners.
@@ -2076,23 +2087,121 @@ void PlayfieldItem::paint(QPainter *p) {
 
     drawSpinner(p, accent, cyan);
 
-    // Spring Plunger assembly in right shooter lane (tracks physical striker position).
+    // Realistic Williams/Stern Manual Spring Plunger Assembly in right shooter lane:
+    // tapered black vulcanized rubber tip -> flat tip washer -> 3D helical steel
+    // compression spring wrapped around a polished chrome shooter rod -> E-clip &
+    // bottom steel barrel bushing housing!
     {
         const double pull = phys.plungerPull();
         const double headY = phys.plungerHeadY();
-        const double bottomY = 994.0;
-        p->setPen(QPen(QColor("#8e9bb4"), 2.2));
-        const int coils = 8;
-        for (int i = 0; i < coils; ++i) {
-            const double y0 = headY + 6.0 + (bottomY - headY - 6.0) * (static_cast<double>(i) / coils);
-            const double y1 = headY + 6.0 + (bottomY - headY - 6.0) * (static_cast<double>(i + 1) / coils);
-            const double x0 = (i % 2 == 0) ? 495.0 : 515.0;
-            const double x1 = (i % 2 == 0) ? 515.0 : 495.0;
-            p->drawLine(QPointF(x0, y0), QPointF(x1, y1));
+        const double cx = TableMetrics::PlungerCenterX;
+        const double bushingY = 988.0;
+        const double washerY = headY + 12.0;
+        const double springTop = washerY + 2.5;
+        const double springBot = bushingY - 2.0;
+        const int coils = 10;
+
+        p->save();
+
+        // 1. Cast shadow beneath rod & spring inside the milled shooter trough.
+        p->setBrush(QColor(0, 0, 0, 125));
+        p->setPen(Qt::NoPen);
+        p->drawRoundedRect(QRectF(cx - 8.0 + 2.0, headY + 3.0, 16.0, bushingY - headY), 4.0, 4.0);
+
+        // 2. Back half of helical compression spring coils (darker shaded steel behind the rod).
+        if (springBot > springTop + 4.0) {
+            const double pitch = (springBot - springTop) / coils;
+            p->setBrush(Qt::NoBrush);
+            p->setPen(QPen(QColor("#2c3648"), 2.4, Qt::SolidLine, Qt::RoundCap));
+            for (int i = 0; i < coils; ++i) {
+                const double y0 = springTop + i * pitch;
+                const double y1 = y0 + pitch * 0.5;
+                p->drawLine(QPointF(cx + 8.5, y0), QPointF(cx - 8.5, y1));
+            }
         }
-        p->setBrush(pull > 0.05 ? accent : QColor("#cfd9e8"));
-        p->setPen(QPen(QColor("#ffffff"), 1.0));
-        p->drawRoundedRect(QRectF(492.0, headY, 26.0, 9.0), 2.0, 2.0);
+
+        // 3. Polished stainless-steel shooter rod running straight down through the spring!
+        const QRectF rodRect(cx - 3.6, headY + 8.0, 7.2, 998.0 - (headY + 8.0));
+        QLinearGradient rodGrad(rodRect.left(), 0.0, rodRect.right(), 0.0);
+        rodGrad.setColorAt(0.0, QColor("#2a3548"));
+        rodGrad.setColorAt(0.32, QColor("#f2f7ff"));
+        rodGrad.setColorAt(0.62, QColor("#8ea4bf"));
+        rodGrad.setColorAt(1.0, QColor("#1b2330"));
+        p->setBrush(rodGrad);
+        p->setPen(QPen(QColor("#0a0e16"), 0.8));
+        p->drawRect(rodRect);
+
+        // 4. Front half of 3D helical steel spring coils wrapping OVER the chrome rod!
+        if (springBot > springTop + 4.0) {
+            const double pitch = (springBot - springTop) / coils;
+            const QColor coilBody = pull > 0.75 ? QColor("#ffd470") : QColor("#b4c6dc");
+            p->setBrush(Qt::NoBrush);
+            for (int i = 0; i < coils; ++i) {
+                const double y0 = springTop + (i + 0.5) * pitch;
+                const double y1 = springTop + (i + 1.0) * pitch;
+                p->setPen(QPen(QColor("#111722"), 3.6, Qt::SolidLine, Qt::RoundCap));
+                p->drawLine(QPointF(cx - 8.5, y0), QPointF(cx + 8.5, y1));
+                p->setPen(QPen(coilBody, 2.2, Qt::SolidLine, Qt::RoundCap));
+                p->drawLine(QPointF(cx - 8.5, y0), QPointF(cx + 8.5, y1));
+                p->setPen(QPen(QColor("#ffffff"), 0.8, Qt::SolidLine, Qt::RoundCap));
+                p->drawLine(QPointF(cx - 6.5, y0 + pitch * 0.10), QPointF(cx + 4.5, y1 - pitch * 0.14));
+            }
+        }
+
+        // 5. Flat machined steel tip washer right underneath the black rubber tip.
+        const QRectF washer(cx - 9.5, washerY - 1.5, 19.0, 3.2);
+        QLinearGradient wg(washer.left(), 0.0, washer.right(), 0.0);
+        wg.setColorAt(0.0, QColor("#45546a"));
+        wg.setColorAt(0.4, QColor("#eef5ff"));
+        wg.setColorAt(1.0, QColor("#2a3548"));
+        p->setBrush(wg);
+        p->setPen(QPen(QColor("#090d14"), 0.9));
+        p->drawRoundedRect(washer, 1.2, 1.2);
+
+        // 6. Authentic tapered black vulcanized rubber shooter tip (dome striker cap!).
+        QPainterPath tipPath;
+        tipPath.moveTo(cx - 6.8, washerY - 1.5);
+        tipPath.lineTo(cx - 5.4, headY + 3.2);
+        tipPath.quadTo(cx, headY - 1.5, cx + 5.4, headY + 3.2);
+        tipPath.lineTo(cx + 6.8, washerY - 1.5);
+        tipPath.closeSubpath();
+
+        QLinearGradient tipGrad(cx - 7.0, 0.0, cx + 7.0, 0.0);
+        tipGrad.setColorAt(0.0, QColor("#0d1118"));
+        tipGrad.setColorAt(0.35, QColor("#3e4a5e"));
+        tipGrad.setColorAt(0.68, QColor("#1b2230"));
+        tipGrad.setColorAt(1.0, QColor("#080a0f"));
+        p->setBrush(tipGrad);
+        p->setPen(QPen(pull > 0.08 ? accent : QColor("#5c6d88"), 1.0));
+        p->drawPath(tipPath);
+
+        // Glossy curved rubber dome glint on tip cap.
+        p->setBrush(QColor(255, 255, 255, 95));
+        p->setPen(Qt::NoPen);
+        p->drawEllipse(QPointF(cx - 1.5, headY + 3.5), 2.0, 1.2);
+
+        // 7. Bottom E-Clip retaining collar & brushed-steel cabinet barrel housing flange!
+        p->setBrush(QColor("#8aa0bc"));
+        p->setPen(QPen(QColor("#090d14"), 0.9));
+        p->drawRoundedRect(QRectF(cx - 10.5, bushingY - 2.0, 21.0, 3.0), 1.0, 1.0);
+
+        const QRectF flange(489.0, bushingY + 1.0, 32.0, 11.0);
+        QLinearGradient flg(flange.left(), 0.0, flange.right(), 0.0);
+        flg.setColorAt(0.0, QColor("#252f40"));
+        flg.setColorAt(0.35, QColor("#7e94b0"));
+        flg.setColorAt(0.55, QColor("#b8cde4"));
+        flg.setColorAt(1.0, QColor("#1b2230"));
+        p->setBrush(flg);
+        p->setPen(QPen(QColor("#070a10"), 1.1));
+        p->drawRoundedRect(flange, 2.5, 2.5);
+        // Twin hex bolts securing the shooter barrel plate.
+        for (double bx : {493.5, 516.5}) {
+            p->setBrush(QColor("#dce6f5"));
+            p->setPen(QPen(QColor("#0a0e16"), 0.8));
+            p->drawEllipse(QPointF(bx, bushingY + 6.5), 2.1, 2.1);
+        }
+
+        p->restore();
     }
 
     drawRampDynamic(p, accent, cyan);

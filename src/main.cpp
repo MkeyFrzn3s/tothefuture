@@ -8,6 +8,7 @@
 #include <QUrl>
 
 #include "backend.h"
+#include "dmddisplayitem.h"
 #include "playfielditem.h"
 #include "theme.h"
 #include "translator.h"
@@ -30,6 +31,7 @@ int main(int argc, char *argv[]) {
     app.installTranslator(&translator);
 
     qmlRegisterType<PlayfieldItem>("ToTheFuture", 1, 0, "PlayfieldItem");
+    qmlRegisterType<DmdDisplayItem>("ToTheFuture", 1, 0, "DmdDisplayItem");
 
     Theme theme;
     Backend backend;

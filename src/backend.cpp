@@ -99,6 +99,11 @@ void Backend::startGame() {
     m_lastSpeedBonus = 0;
     m_lastSpeedChannel = -1;
     m_speedArrowTimer = 0.0;
+    m_dmdClip.clear();
+    m_dmdTitle.clear();
+    m_dmdSubtitle.clear();
+    m_dmdTimer = 0.0;
+    m_dmdDuration = 3.0;
 
     m_gameState = "playing";
     m_physics.spawnBallInPlunger();
@@ -183,6 +188,7 @@ void Backend::applyNudge(double dx, double dy) {
         m_audio.playSfx(SoundEffect::Tilt, 0.95f, 0.95f);
         m_gamepad.rumble(0.95f, 0.25f, 380);
         showBanner(tr("TILT!"), tr("Flippers offline — bonus forfeited"), 2.6);
+        triggerDmdClip("tilt", tr("TILT!"), tr("FLIPPERS OFFLINE"), 2.6);
     }
     emit hudChanged();
 }
@@ -208,6 +214,8 @@ void Backend::returnToTitle() {
     m_physics.resetTable();
     m_gameState = "attract";
     m_multiballActive = false;
+    m_dmdTimer = 0.0;
+    m_dmdClip.clear();
     m_audio.setMusicMode(MusicMode::Idle);
     emit stateChanged();
     emit hudChanged();
@@ -296,6 +304,7 @@ void Backend::awardPoints(long long basePoints, bool applyPlayfieldMult) {
         if (grantExtraBall()) {
             m_audio.playSfx(SoundEffect::ChapterComplete, 0.85f, 1.1f);
             showBanner(tr("EXTRA BALL AWARDED!"), tr("Score milestone reached"), 2.4);
+            triggerDmdClip("extraball", tr("EXTRA BALL!"), tr("SHOOT AGAIN"), 2.8);
         }
     }
 }
@@ -307,6 +316,14 @@ void Backend::showBanner(const QString &title, const QString &subtitle, double s
     emit bannerChanged();
 }
 
+void Backend::triggerDmdClip(const QString &clip, const QString &title, const QString &subtitle, double seconds) {
+    m_dmdClip = clip;
+    m_dmdTitle = title;
+    m_dmdSubtitle = subtitle;
+    m_dmdDuration = std::max(0.5, seconds);
+    m_dmdTimer = m_dmdDuration;
+}
+
 void Backend::boostSpeed(double deltaMph) {
     m_speedMph = qBound(0.0, m_speedMph + deltaMph, 88.0);
     if (m_speedMph >= 87.5 && !m_hit88Announced) {
@@ -316,6 +333,7 @@ void Backend::boostSpeed(double deltaMph) {
         m_audio.playSfx(SoundEffect::Lightning, 0.9f);
         m_gamepad.rumble(0.85f, 0.90f, 340);
         showBanner(tr("88 MPH — FLUX ENGAGED!"), tr("+50,000 Speed Bonus"), 2.2);
+        triggerDmdClip("launch", tr("88 MPH!"), tr("FLUX CAPACITOR ENGAGED"), 2.8);
     }
 }
 
@@ -344,9 +362,14 @@ bool Backend::advanceSequence(int channelId, int shotMph) {
             showBanner(tr("TIME SEQUENCE COMPLETE • %1 MPH!").arg(shotMph),
                        tr("+%1 • %2x TABLE • %3x BONUS").arg(seqBonus).arg(m_playfieldMultiplier).arg(m_bonusMultiplier),
                        3.0);
+            triggerDmdClip("sequence", tr("SEQUENCE LOCKED!"),
+                           tr("+%1 • %2x TABLE").arg(seqBonus).arg(m_playfieldMultiplier), 3.4);
             return true;
         }
         m_sequenceTimer = 18.0;
+        triggerDmdClip("sequence",
+                       m_sequenceStep == 1 ? tr("SEQ 1/3 • ORBIT") : tr("SEQ 2/3 • CYBER"),
+                       m_sequenceStep == 1 ? tr("NEXT: CYBER RAMP") : tr("NEXT: TIME PORTAL!"), 2.4);
     } else if (channelId == 0 && m_sequenceStep > 0) {
         // Restarting from Left Orbit cleanly arms Step 1 -> Cybertruck Ramp.
         m_sequenceStep = 1;
@@ -375,6 +398,7 @@ void Backend::completeCurrentChapter() {
         m_chapter2DropCount = 0;
         m_chapter2BumperCount = 0;
         showBanner(tr("TIME JUMP TO 1955!"), tr("Chapter 1 Complete • +100,000"), 3.0);
+        triggerDmdClip("chapter", tr("ARRIVED: 1955!"), tr("CH.1 COMPLETE • +100,000"), 3.4);
         break;
     case 2:
         awardPoints(150000, false);
@@ -383,6 +407,7 @@ void Backend::completeCurrentChapter() {
         m_storyProgress = 0;
         showBanner(tr("FLUX RECHARGED • %1x PLAYFIELD").arg(m_playfieldMultiplier),
                    tr("Chapter 2 Complete • +150,000"), 3.0);
+        triggerDmdClip("chapter", tr("FLUX RECHARGED!"), tr("%1x PLAYFIELD • +150,000").arg(m_playfieldMultiplier), 3.4);
         break;
     case 3:
         awardPoints(200000, false);
@@ -391,9 +416,11 @@ void Backend::completeCurrentChapter() {
         m_storyProgress = 0;
         if (grantExtraBall()) {
             showBanner(tr("BULLY DODGED • EXTRA BALL!"), tr("Chapter 3 Complete • +200,000"), 3.0);
+            triggerDmdClip("chapter", tr("HOVER CHASE WON!"), tr("EXTRA BALL • +200,000"), 3.4);
         } else {
             m_score += 100000;
             showBanner(tr("BULLY DODGED • +100,000!"), tr("Chapter 3 Complete • Max Extra Balls"), 3.0);
+            triggerDmdClip("chapter", tr("HOVER CHASE WON!"), tr("+300,000 BONUS"), 3.4);
         }
         break;
     case 4:
@@ -402,6 +429,7 @@ void Backend::completeCurrentChapter() {
         m_storyProgress = 0;
         m_clockTowerLocked = false;
         showBanner(tr("CLOCK TOWER LOCK OPEN!"), tr("Shoot Clock Tower Saucer for 1.21 GW Multiball"), 3.2);
+        triggerDmdClip("chapter", tr("CLOCK TOWER OPEN!"), tr("SHOOT LOCK FOR MULTIBALL"), 3.6);
         break;
     case 5: {
         const long long superJackpot = 1000000LL * m_storyLoop;
@@ -416,6 +444,7 @@ void Backend::completeCurrentChapter() {
         m_audio.playSfx(SoundEffect::Lightning, 1.0f);
         showBanner(tr("BACK TO THE FUTURE — 2085!"),
                    tr("Loop %1 • +%2 Super Jackpot").arg(m_storyLoop).arg(superJackpot), 3.6);
+        triggerDmdClip("multiball", tr("FUTURE 2085!"), tr("+%1 SUPER JACKPOT").arg(superJackpot), 3.8);
         break;
     }
     }
@@ -432,6 +461,7 @@ void Backend::startClockTowerMultiball() {
     m_audio.playSfx(SoundEffect::Lightning, 1.0f);
     m_gamepad.rumble(1.0f, 1.0f, 450);
     showBanner(tr("1.21 GIGAWATTS MULTIBALL!"), tr("Shoot Cybertruck Ramp & Orbit for Jackpots!"), 3.4);
+    triggerDmdClip("multiball", tr("1.21 GW MULTIBALL!"), tr("3-BALL STORM UNLEASHED!"), 3.8);
 }
 
 void Backend::handlePhysicsEvent(const PhysicsEvent &ev) {
@@ -448,6 +478,7 @@ void Backend::handlePhysicsEvent(const PhysicsEvent &ev) {
         m_ballSaveTimer = 10.0;
         m_skillShotTimer = 4.0;
         boostSpeed(18.0);
+        triggerDmdClip("launch", tr("LAUNCH!"), tr("AIM FOR F-L-X SKILL SHOT"), 2.3);
         break;
 
     case PhysicsEventType::BumperHit:
@@ -475,6 +506,7 @@ void Backend::handlePhysicsEvent(const PhysicsEvent &ev) {
             m_bonusMultiplier = std::min(8, m_bonusMultiplier + 1);
             awardPoints(25000);
             showBanner(tr("SKILL SHOT!"), tr("+25,000 • %1x Bonus Multiplier").arg(m_bonusMultiplier), 2.0);
+            triggerDmdClip("skillshot", tr("SKILL SHOT!"), tr("+25,000 • %1x BONUS").arg(m_bonusMultiplier), 2.5);
         } else {
             awardPoints(5000);
         }
@@ -578,15 +610,19 @@ void Backend::handlePhysicsEvent(const PhysicsEvent &ev) {
             m_gamepad.rumble(1.0f, 0.95f, 360);
             showBanner(tr("1.21 GW JACKPOT!"),
                        tr("+%1 • %2 MPH Orbit Strike").arg(jackpot + speedBonus).arg(shotMph), 2.3);
+            triggerDmdClip("jackpot", tr("1.21 GW JACKPOT!"), tr("+%1 • %2 MPH").arg(jackpot + speedBonus).arg(shotMph), 2.8);
             advanceStoryProgress(1);
         } else if (overdrive && !seqCompleted) {
             showBanner(tr("ORBIT 3/3 OVERDRIVE • %1 MPH!").arg(shotMph),
                        tr("+%1 • %2x Bonus Multiplier").arg(basePts + overdrivePts).arg(m_bonusMultiplier), 2.3);
+            triggerDmdClip("overdrive", tr("ORBIT OVERDRIVE!"), tr("+%1 • %2 MPH").arg(basePts + overdrivePts).arg(shotMph), 2.8);
             if (m_storyChapter == 1 || m_storyChapter == 3)
                 advanceStoryProgress(1);
         } else if (!seqCompleted) {
             showBanner(tr("ORBIT %1/3 • %2 MPH • SEQ 1/3").arg(shownStreak).arg(shotMph),
                        tr("+%1 (+%2 Speed) • Next: Cyber Ramp").arg(basePts).arg(speedBonus), 2.0);
+            if (shotMph >= 88)
+                triggerDmdClip("speed", tr("SPEED TRAP • %1 MPH!").arg(shotMph), tr("+%1 SPEED BONUS").arg(speedBonus), 2.4);
             if (m_storyChapter == 1 || m_storyChapter == 3)
                 advanceStoryProgress(1);
         } else if (m_storyChapter == 1 || m_storyChapter == 3) {
@@ -628,10 +664,12 @@ void Backend::handlePhysicsEvent(const PhysicsEvent &ev) {
             m_gamepad.rumble(1.0f, 1.0f, 400);
             showBanner(tr("CYBERTRUCK JACKPOT!"),
                        tr("+%1 • %2 MPH Surge").arg(jackpot + speedBonus).arg(shotMph), 2.4);
+            triggerDmdClip("jackpot", tr("CYBER JACKPOT!"), tr("+%1 • %2 MPH").arg(jackpot + speedBonus).arg(shotMph), 2.8);
             advanceStoryProgress(1);
         } else if (overdrive && !seqCompleted) {
             showBanner(tr("CYBER RAMP 3/3 OVERDRIVE • %1 MPH!").arg(shotMph),
                        tr("+%1 • %2x Bonus Multiplier").arg(basePts + overdrivePts).arg(m_bonusMultiplier), 2.4);
+            triggerDmdClip("overdrive", tr("CYBER OVERDRIVE!"), tr("+%1 • %2 MPH").arg(basePts + overdrivePts).arg(shotMph), 2.8);
             if (m_storyChapter == 1 || m_storyChapter == 4)
                 advanceStoryProgress(1);
         } else if (!seqCompleted) {
@@ -640,6 +678,8 @@ void Backend::handlePhysicsEvent(const PhysicsEvent &ev) {
                        m_sequenceStep == 2 ? tr("+%1 (+%2 Speed) • Next: Time Portal!").arg(basePts).arg(speedBonus)
                                            : tr("+%1 (+%2 Speed Bonus)").arg(basePts).arg(speedBonus),
                        2.1);
+            if (m_sequenceStep != 2)
+                triggerDmdClip("speed", tr("CYBER RAMP • %1 MPH!").arg(shotMph), tr("+%1 (+%2 SPEED)").arg(basePts).arg(speedBonus), 2.3);
             if (m_storyChapter == 1 || m_storyChapter == 4)
                 advanceStoryProgress(1);
         } else if (m_storyChapter == 1 || m_storyChapter == 4) {
@@ -680,6 +720,7 @@ void Backend::handlePhysicsEvent(const PhysicsEvent &ev) {
             m_gamepad.rumble(1.0f, 1.0f, 420);
             showBanner(tr("TIME PORTAL SUPER JACKPOT!"),
                        tr("+%1 • %2 MPH • Era %3").arg(jackpot + speedBonus).arg(shotMph).arg(m_timeEra), 2.6);
+            triggerDmdClip("jackpot", tr("SUPER JACKPOT!"), tr("+%1 • ERA %2").arg(jackpot + speedBonus).arg(m_timeEra), 3.0);
             advanceStoryProgress(1);
         } else if (overdrive && !seqCompleted) {
             const long long totalPts = 40000LL * m_comboCount + speedBonus + 150000LL * m_storyLoop;
@@ -687,6 +728,7 @@ void Backend::handlePhysicsEvent(const PhysicsEvent &ev) {
             m_bonusMultiplier = std::min(8, m_bonusMultiplier + 1);
             showBanner(tr("PORTAL 3/3 OVERDRIVE • %1 MPH!").arg(shotMph),
                        tr("+%1 • Era %2 • %3x Bonus").arg(totalPts).arg(m_timeEra).arg(m_bonusMultiplier), 2.5);
+            triggerDmdClip("warp", tr("PORTAL OVERDRIVE!"), tr("WARPED TO %1 • %2 MPH").arg(m_timeEra).arg(shotMph), 2.9);
             if (m_storyChapter == 1 || m_storyChapter == 3)
                 advanceStoryProgress(1);
         } else if (!seqCompleted) {
@@ -695,6 +737,8 @@ void Backend::handlePhysicsEvent(const PhysicsEvent &ev) {
             showBanner(toFuture ? tr("2085 FUTURE %1/3 • %2 MPH").arg(shownStreak).arg(shotMph)
                                 : tr("1955 PAST %1/3 • %2 MPH").arg(shownStreak).arg(shotMph),
                        tr("+%1 (+%2 Speed) • Upper Flipper Ready!").arg(pts).arg(speedBonus), 2.3);
+            triggerDmdClip("warp", toFuture ? tr("TIME WARP: 2085!") : tr("TIME WARP: 1955!"),
+                           tr("%1 MPH • +%2").arg(shotMph).arg(pts), 2.7);
             if (m_storyChapter == 1 || m_storyChapter == 3)
                 advanceStoryProgress(1);
         } else {
@@ -875,6 +919,8 @@ void Backend::stepSimulation(double dt) {
     }
     if (m_speedArrowTimer > 0.0)
         m_speedArrowTimer = std::max(0.0, m_speedArrowTimer - clampedDt);
+    if (m_dmdTimer > 0.0)
+        m_dmdTimer = std::max(0.0, m_dmdTimer - clampedDt);
     if (m_nudgeCooldown > 0.0)
         m_nudgeCooldown = std::max(0.0, m_nudgeCooldown - clampedDt);
     if (m_tiltCooldown > 0.0) {

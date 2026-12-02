@@ -1,0 +1,591 @@
+#include "dmddisplayitem.h"
+
+#include "backend.h"
+
+#include <QLinearGradient>
+#include <QLocale>
+#include <QPainter>
+#include <QPainterPath>
+#include <QRadialGradient>
+#include <algorithm>
+#include <cmath>
+
+DmdDisplayItem::DmdDisplayItem(QQuickItem *parent) : QQuickPaintedItem(parent) {
+    setAntialiasing(true);
+    setRenderTarget(QQuickPaintedItem::Image);
+    setOpaquePainting(true);
+}
+
+QObject *DmdDisplayItem::backendObject() const {
+    return m_backend;
+}
+
+void DmdDisplayItem::setBackendObject(QObject *obj) {
+    auto *next = qobject_cast<Backend *>(obj);
+    if (m_backend == next)
+        return;
+    if (m_backend)
+        disconnect(m_backend, nullptr, this, nullptr);
+    m_backend = next;
+    if (m_backend) {
+        connect(m_backend, &Backend::frameUpdated, this, [this] { update(); });
+        connect(m_backend, &Backend::hudChanged, this, [this] { update(); });
+        connect(m_backend, &Backend::stateChanged, this, [this] { update(); });
+    }
+    emit backendChanged();
+    update();
+}
+
+void DmdDisplayItem::setAccent(const QColor &color) {
+    if (m_accent == color)
+        return;
+    m_accent = color;
+    emit accentChanged();
+    update();
+}
+
+void DmdDisplayItem::ensureDotMask(int w, int h) {
+    const QSize sz(w, h);
+    if (!m_dotMask.isNull() && m_dotMaskSize == sz)
+        return;
+
+    // Pre-bake a crisp 1990s dot-matrix LED aperture grille + glass vignette
+    // once on resize so 60 FPS blitting adds virtually zero CPU overhead!
+    m_dotMask = QImage(sz, QImage::Format_ARGB32_Premultiplied);
+    m_dotMask.fill(Qt::transparent);
+
+    QPainter mp(&m_dotMask);
+    // Subtle dark pixel-gap scanlines & vertical dot dividers (3px pitch).
+    mp.setPen(QColor(5, 7, 12, 138));
+    for (int y = 0; y < h; y += 3)
+        mp.drawLine(0, y, w, y);
+    mp.setPen(QColor(5, 7, 12, 92));
+    for (int x = 0; x < w; x += 3)
+        mp.drawLine(x, 0, x, h);
+
+    // Recessed tinted glass diagonal sheen + dark inner bezel shadow.
+    QLinearGradient glare(0, 0, w * 0.65, h);
+    glare.setColorAt(0.0, QColor(255, 255, 255, 24));
+    glare.setColorAt(0.32, QColor(255, 255, 255, 4));
+    glare.setColorAt(0.50, QColor(255, 255, 255, 0));
+    glare.setColorAt(1.0, QColor(0, 0, 0, 52));
+    mp.fillRect(QRect(0, 0, w, h), glare);
+
+    mp.setBrush(Qt::NoBrush);
+    mp.setPen(QPen(QColor(0, 0, 0, 185), 4.0));
+    mp.drawRect(QRectF(1.0, 1.0, w - 2.0, h - 2.0));
+
+    m_dotMaskSize = sz;
+}
+
+void DmdDisplayItem::drawMiniCybertruck(QPainter *p, double x, double y, double s, const QColor &amber,
+                                        const QColor &cyan, double wheelPhase, bool flames) const {
+    p->save();
+    p->translate(x, y);
+
+    // Blazing twin fire tire tracks behind the Cybertruck!
+    if (flames) {
+        QLinearGradient fg(-85.0 * s, 0.0, -4.0 * s, 0.0);
+        fg.setColorAt(0.0, Qt::transparent);
+        fg.setColorAt(0.55, QColor(255, 110, 0, 210));
+        fg.setColorAt(1.0, QColor(255, 240, 130, 255));
+        p->setPen(QPen(QBrush(fg), 3.4 * s, Qt::SolidLine, Qt::RoundCap));
+        p->drawLine(QPointF(-82.0 * s, 8.5 * s), QPointF(-6.0 * s, 8.5 * s));
+        p->setPen(QPen(QBrush(fg), 2.2 * s, Qt::SolidLine, Qt::RoundCap));
+        p->drawLine(QPointF(-68.0 * s, 4.5 * s), QPointF(-10.0 * s, 4.5 * s));
+    }
+
+    // Iconic stainless-steel polygonal Cybertruck wedge silhouette.
+    QPolygonF body;
+    body << QPointF(-24.0 * s, 4.0 * s)
+         << QPointF(-21.0 * s, -5.0 * s)
+         << QPointF(-3.0 * s, -12.5 * s)
+         << QPointF(16.0 * s, -4.5 * s)
+         << QPointF(24.0 * s, -1.5 * s)
+         << QPointF(24.0 * s, 5.5 * s)
+         << QPointF(-24.0 * s, 5.5 * s);
+
+    QLinearGradient bg(0, -13.0 * s, 0, 6.0 * s);
+    bg.setColorAt(0.0, QColor("#eef5ff"));
+    bg.setColorAt(0.5, QColor("#9cb2cc"));
+    bg.setColorAt(1.0, QColor("#435268"));
+    p->setBrush(bg);
+    p->setPen(QPen(amber, 1.3 * s, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    p->drawPolygon(body);
+
+    // Tinted cyber window wedge.
+    QPolygonF win;
+    win << QPointF(-12.0 * s, -4.5 * s)
+        << QPointF(-2.5 * s, -10.0 * s)
+        << QPointF(10.5 * s, -4.5 * s);
+    p->setBrush(QColor("#111926"));
+    p->setPen(QPen(cyan, 0.9 * s));
+    p->drawPolygon(win);
+
+    // Bright LED front lightbar & red/orange rear lightbar.
+    p->setPen(QPen(QColor("#ffffff"), 2.2 * s, Qt::SolidLine, Qt::RoundCap));
+    p->drawLine(QPointF(21.5 * s, -2.0 * s), QPointF(25.5 * s, -1.5 * s));
+    p->setPen(QPen(QColor("#ff4422"), 2.0 * s, Qt::SolidLine, Qt::RoundCap));
+    p->drawLine(QPointF(-23.5 * s, -2.5 * s), QPointF(-20.0 * s, -2.5 * s));
+
+    // Spinning spoked wheels.
+    for (double wx : {-13.5 * s, 13.5 * s}) {
+        p->setBrush(QColor("#0a0e16"));
+        p->setPen(QPen(QColor("#cfdcf0"), 1.6 * s));
+        p->drawEllipse(QPointF(wx, 6.2 * s), 5.0 * s, 5.0 * s);
+        const double ca = std::cos(wheelPhase) * 3.5 * s;
+        const double sa = std::sin(wheelPhase) * 3.5 * s;
+        p->setPen(QPen(amber, 1.1 * s));
+        p->drawLine(QPointF(wx - ca, 6.2 * s - sa), QPointF(wx + ca, 6.2 * s + sa));
+    }
+    p->restore();
+}
+
+void DmdDisplayItem::drawMiniClockTower(QPainter *p, double cx, double baseY, double h, const QColor &amber,
+                                        const QColor &cyan, bool strike, double t) const {
+    p->save();
+    // Gothic Clock Tower silhouette with glowing 10:04 clock face.
+    const double w = h * 0.48;
+    p->setBrush(QColor("#1b2434"));
+    p->setPen(QPen(amber.darker(115), 1.3));
+    p->drawRect(QRectF(cx - w * 0.5, baseY - h * 0.65, w, h * 0.65));
+
+    // Pointed spire roof.
+    QPolygonF roof;
+    roof << QPointF(cx, baseY - h)
+         << QPointF(cx + w * 0.62, baseY - h * 0.65)
+         << QPointF(cx - w * 0.62, baseY - h * 0.65);
+    p->drawPolygon(roof);
+
+    // Glowing clock dial frozen at 10:04.
+    const QPointF dial(cx, baseY - h * 0.42);
+    const double dr = w * 0.30;
+    p->setBrush(strike ? QColor("#ffffff") : amber);
+    p->setPen(QPen(QColor("#090c14"), 1.1));
+    p->drawEllipse(dial, dr, dr);
+    p->setPen(QPen(QColor("#090c14"), 1.3, Qt::SolidLine, Qt::RoundCap));
+    p->drawLine(dial, dial + QPointF(-dr * 0.55, -dr * 0.35));
+    p->drawLine(dial, dial + QPointF(dr * 0.28, -dr * 0.72));
+
+    // Jagged plasma lightning bolt striking the spire!
+    if (strike) {
+        const double jitter = std::sin(t * 52.0) * 6.0;
+        QPolygonF bolt;
+        bolt << QPointF(cx - 26.0 + jitter, baseY - h - 18.0)
+             << QPointF(cx - 8.0 - jitter * 0.5, baseY - h - 7.0)
+             << QPointF(cx + 9.0 + jitter * 0.4, baseY - h - 11.0)
+             << QPointF(cx, baseY - h);
+        p->setBrush(Qt::NoBrush);
+        p->setPen(QPen(cyan, 4.5, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        p->drawPolyline(bolt);
+        p->setPen(QPen(QColor("#ffffff"), 1.8, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        p->drawPolyline(bolt);
+    }
+    p->restore();
+}
+
+void DmdDisplayItem::drawTopMiniHud(QPainter *p, const QRectF &r, const QColor &amber, const QColor &cyan) const {
+    if (!m_backend)
+        return;
+    // Always keep live Score & Ball count crisply readable in the top corners
+    // during animated DMD cutscenes (authentic 90s Williams WPC / ColorDMD style!).
+    p->save();
+    p->fillRect(QRectF(r.left(), r.top(), r.width(), 17.0), QColor(6, 9, 14, 190));
+
+    QFont f("monospace");
+    f.setPixelSize(11);
+    f.setBold(true);
+    p->setFont(f);
+
+    const QString scoreStr = QLocale().toString(static_cast<qlonglong>(std::llround(m_backend->score())));
+    p->setPen(amber);
+    p->drawText(QRectF(r.left() + 8.0, r.top() + 1.0, r.width() * 0.5, 15.0),
+                Qt::AlignLeft | Qt::AlignVCenter, scoreStr);
+
+    const QString ballStr = m_backend->extraBalls() > 0
+                                ? QString("BALL %1/%2 +%3").arg(m_backend->ball()).arg(m_backend->maxBalls()).arg(m_backend->extraBalls())
+                                : QString("BALL %1/%2").arg(m_backend->ball()).arg(m_backend->maxBalls());
+    p->setPen(cyan);
+    p->drawText(QRectF(r.right() - 130.0, r.top() + 1.0, 122.0, 15.0),
+                Qt::AlignRight | Qt::AlignVCenter, ballStr);
+    p->restore();
+}
+
+void DmdDisplayItem::drawScoreboard(QPainter *p, const QRectF &r, const QColor &amber, const QColor &cyan) const {
+    if (!m_backend)
+        return;
+
+    const double pulse = 0.5 + 0.5 * std::sin(m_backend->fluxPulse() * 2.4);
+    const QColor plasmaOrange("#FF9B1A");
+    const QColor eraCol = m_backend->timeEra() == "2085" ? cyan
+                        : m_backend->timeEra() == "1955" ? plasmaOrange
+                                                         : amber;
+
+    p->save();
+
+    // Subtle glowing plasma phosphor ambient wash behind main score.
+    QRadialGradient glow(r.left() + r.width() * 0.28, r.top() + r.height() * 0.42, r.width() * 0.36);
+    QColor g0 = amber;
+    g0.setAlpha(46);
+    glow.setColorAt(0.0, g0);
+    glow.setColorAt(1.0, Qt::transparent);
+    p->fillRect(r, glow);
+
+    // 1. Massive glowing Arcade Plasma Score Digits (left side).
+    const QString scoreStr = QLocale().toString(static_cast<qlonglong>(std::llround(m_backend->score())));
+    QFont scoreFont("monospace");
+    scoreFont.setPixelSize(scoreStr.size() > 9 ? 26 : 31);
+    scoreFont.setBold(true);
+    p->setFont(scoreFont);
+    const QRectF scoreRect(r.left() + 10.0, r.top() + 4.0, r.width() * 0.56, 38.0);
+    // Warm phosphor bloom layer + bright LED core.
+    p->setPen(QColor(plasmaOrange.red(), plasmaOrange.green(), plasmaOrange.blue(), 115));
+    p->drawText(scoreRect.translated(1.0, 1.5), Qt::AlignLeft | Qt::AlignVCenter, scoreStr);
+    p->setPen(amber.lighter(115));
+    p->drawText(scoreRect, Qt::AlignLeft | Qt::AlignVCenter, scoreStr);
+
+    // High score sub-line right below giant score.
+    QFont tinyFont("monospace");
+    tinyFont.setPixelSize(10);
+    tinyFont.setBold(true);
+    p->setFont(tinyFont);
+    const QString hiStr = QLocale().toString(static_cast<qlonglong>(std::llround(m_backend->highScore())));
+    p->setPen(QColor("#8ea3bf"));
+    p->drawText(QRectF(r.left() + 12.0, r.top() + 42.0, r.width() * 0.52, 14.0),
+                Qt::AlignLeft | Qt::AlignVCenter, QString("HI %1  •  %2x BONUS").arg(hiStr).arg(m_backend->bonusMultiplier()));
+
+    // 2. Right Arcade Cluster: Glowing Chrome Ball Rack + Era + MPH Speedometer!
+    const double rightX = r.right() - 10.0;
+
+    // Visual arcade ball rack (3 steel pinballs + extra ball indicators).
+    const int curBall = m_backend->ball();
+    const int maxBalls = m_backend->maxBalls();
+    const int extra = m_backend->extraBalls();
+    p->setPen(cyan);
+    p->drawText(QRectF(rightX - 148.0, r.top() + 6.0, 68.0, 15.0),
+                Qt::AlignRight | Qt::AlignVCenter, QString("BALL %1/%2").arg(curBall).arg(maxBalls));
+
+    for (int i = 0; i < maxBalls; ++i) {
+        const double bx = rightX - (maxBalls - 1 - i) * 16.0 - 8.0;
+        const double by = r.top() + 13.5;
+        const bool remaining = (i + 1) >= curBall;
+        const bool active = (i + 1) == curBall;
+        if (remaining) {
+            QRadialGradient bg(bx - 1.5, by - 1.5, 6.5);
+            bg.setColorAt(0.0, QColor("#ffffff"));
+            bg.setColorAt(0.45, active ? amber : QColor("#b8cde4"));
+            bg.setColorAt(1.0, active ? plasmaOrange.darker(140) : QColor("#3a485e"));
+            p->setBrush(bg);
+            p->setPen(QPen(active ? QColor("#ffffff") : QColor("#7a90ac"), 1.0));
+        } else {
+            p->setBrush(QColor("#141a26"));
+            p->setPen(QPen(QColor("#2c374c"), 1.0));
+        }
+        p->drawEllipse(QPointF(bx, by), 5.2, 5.2);
+    }
+
+    if (extra > 0) {
+        p->setPen(amber);
+        p->drawText(QRectF(rightX - 180.0, r.top() + 6.0, 30.0, 15.0),
+                    Qt::AlignRight | Qt::AlignVCenter, QString("+%1").arg(extra));
+    }
+
+    // Era + Playfield Multiplier + Live MPH LED readout pills.
+    const double pillY = r.top() + 26.0;
+    auto drawLedBadge = [&](const QRectF &box, const QColor &col, const QString &text, bool lit) {
+        p->setBrush(lit ? QColor(col.red(), col.green(), col.blue(), 42) : QColor("#121722"));
+        p->setPen(QPen(col, 1.2));
+        p->drawRoundedRect(box, 3.0, 3.0);
+        p->setPen(lit ? col.lighter(125) : col);
+        p->drawText(box, Qt::AlignCenter, text);
+    };
+
+    const int mph = m_backend->speedMph();
+    const QColor mphCol = mph >= 88 ? QColor("#FF6B00") : (mph >= 60 ? amber : cyan);
+    drawLedBadge(QRectF(rightX - 58.0, pillY, 58.0, 17.0), mphCol, QString("%1 MPH").arg(mph), mph >= 60);
+    drawLedBadge(QRectF(rightX - 108.0, pillY, 45.0, 17.0), eraCol, m_backend->timeEra(), true);
+    if (m_backend->playfieldMultiplier() > 1) {
+        drawLedBadge(QRectF(rightX - 144.0, pillY, 31.0, 17.0), plasmaOrange,
+                     QString("%1X").arg(m_backend->playfieldMultiplier()), true);
+    }
+
+    // 3. Bottom Arcade Story Mission Bar (with animated progress meter!).
+    const QRectF barRect(r.left() + 8.0, r.bottom() - 23.0, r.width() - 16.0, 18.0);
+    p->setBrush(QColor(12, 16, 26, 220));
+    p->setPen(QPen(QColor(amber.red(), amber.green(), amber.blue(), 95), 1.0));
+    p->drawRoundedRect(barRect, 3.0, 3.0);
+
+    const double frac = m_backend->storyTarget() > 0
+                            ? qBound(0.0, static_cast<double>(m_backend->storyProgress()) / m_backend->storyTarget(), 1.0)
+                            : 0.0;
+    if (frac > 0.01) {
+        QLinearGradient pg(barRect.left(), 0.0, barRect.right(), 0.0);
+        pg.setColorAt(0.0, QColor(amber.red(), amber.green(), amber.blue(), 70));
+        pg.setColorAt(1.0, QColor(cyan.red(), cyan.green(), cyan.blue(), 95));
+        p->setBrush(pg);
+        p->setPen(Qt::NoPen);
+        p->drawRoundedRect(QRectF(barRect.left() + 1.0, barRect.top() + 1.0,
+                                  (barRect.width() - 2.0) * frac, barRect.height() - 2.0),
+                           2.0, 2.0);
+    }
+
+    QFont missionFont("monospace");
+    missionFont.setPixelSize(10);
+    missionFont.setBold(true);
+    p->setFont(missionFont);
+    const QString missionText = m_backend->ballInPlunger()
+                                    ? QString("▶ %1").arg(tr("HOLD SPACE / PULL STICK TO LAUNCH"))
+                                    : QString("%1  •  %2").arg(m_backend->storyTitle().toUpper(), m_backend->storyObjective());
+    p->setPen(m_backend->ballInPlunger() ? (pulse > 0.45 ? amber : QColor("#ffffff")) : QColor("#e6effc"));
+    p->drawText(barRect.adjusted(6.0, 0.0, -6.0, 0.0), Qt::AlignVCenter | Qt::AlignLeft, missionText);
+
+    p->restore();
+}
+
+void DmdDisplayItem::drawCutscene(QPainter *p, const QRectF &r, const QString &clip, double t,
+                                  const QColor &amber, const QColor &cyan) const {
+    if (!m_backend)
+        return;
+
+    const QColor plasmaOrange("#FF7A00");
+    p->save();
+
+    // Animated retro-arcade cutscene canvas (leaves top 17px clear for mini Score/Ball HUD!).
+    const QRectF stage(r.left(), r.top() + 16.0, r.width(), r.height() - 16.0);
+    const double cx = stage.center().x();
+    const double cy = stage.center().y();
+
+    if (clip == "launch" || clip == "skillshot") {
+        // Animated synthwave grid road + Cybertruck blasting across with twin tire flames!
+        p->setPen(QPen(QColor(cyan.red(), cyan.green(), cyan.blue(), 75), 1.0));
+        const double horizonY = stage.top() + 26.0;
+        p->drawLine(QPointF(stage.left(), horizonY), QPointF(stage.right(), horizonY));
+        for (int i = -4; i <= 4; ++i) {
+            const double bx = cx + i * 56.0;
+            p->drawLine(QPointF(cx + i * 16.0, horizonY), QPointF(bx, stage.bottom()));
+        }
+        const double truckX = stage.left() - 30.0 + (stage.width() + 80.0) * std::min(1.0, t * 1.15);
+        drawMiniCybertruck(p, truckX, stage.bottom() - 16.0, 1.25, amber, cyan, t * 32.0, true);
+    } else if (clip == "speed") {
+        // Highway Radar Speed-Trap pulsing concentric arcs + streaking pinball + racing chevrons!
+        const QPointF radar(stage.left() + 34.0, cy + 4.0);
+        for (int i = 0; i < 4; ++i) {
+            const double rad = std::fmod(t * 140.0 + i * 24.0, 96.0);
+            QColor rc = cyan;
+            rc.setAlphaF(qBound(0.0, 1.0 - rad / 96.0, 1.0));
+            p->setBrush(Qt::NoBrush);
+            p->setPen(QPen(rc, 2.0));
+            p->drawArc(QRectF(radar.x() - rad, radar.y() - rad, rad * 2.0, rad * 2.0), -50 * 16, 100 * 16);
+        }
+        // Rushing speed chevrons across background.
+        for (int i = 0; i < 6; ++i) {
+            const double ax = stage.left() + std::fmod(t * 360.0 + i * 74.0, stage.width() + 40.0) - 20.0;
+            QPolygonF ch;
+            ch << QPointF(ax + 12.0, cy) << QPointF(ax, cy - 11.0) << QPointF(ax + 5.0, cy) << QPointF(ax, cy + 11.0);
+            p->setBrush(QColor(plasmaOrange.red(), plasmaOrange.green(), plasmaOrange.blue(), 110));
+            p->setPen(Qt::NoPen);
+            p->drawPolygon(ch);
+        }
+        // Streaking steel ball leaving plasma trail.
+        const double bx = stage.left() + std::fmod(t * 520.0, stage.width() + 30.0);
+        QLinearGradient tg(bx - 70.0, 0.0, bx, 0.0);
+        tg.setColorAt(0.0, Qt::transparent);
+        tg.setColorAt(1.0, amber);
+        p->setPen(QPen(QBrush(tg), 8.0, Qt::SolidLine, Qt::RoundCap));
+        p->drawLine(QPointF(bx - 70.0, cy + 10.0), QPointF(bx, cy + 10.0));
+        p->setBrush(QColor("#ffffff"));
+        p->setPen(Qt::NoPen);
+        p->drawEllipse(QPointF(bx, cy + 10.0), 5.5, 5.5);
+    } else if (clip == "sequence") {
+        // Authentic 3-Row Back-to-the-Future Time Circuit LED displays locking in!
+        const QString rows[3] = {QStringLiteral("OCT 26 1985  •  ORBIT"),
+                                 QStringLiteral("NOV 05 1955  •  CYBER"),
+                                 QStringLiteral("OCT 21 2085  •  PORTAL")};
+        const QColor cols[3] = {plasmaOrange, QColor("#38FF7A"), amber};
+        const int activeStep = m_backend->sequenceStep(); // 0 after completion means all 3 locked!
+        const int litCount = (activeStep == 0) ? 3 : activeStep;
+        QFont rf("monospace");
+        rf.setPixelSize(10);
+        rf.setBold(true);
+        p->setFont(rf);
+        for (int i = 0; i < 3; ++i) {
+            const QRectF rowBox(stage.left() + 14.0, stage.top() + 4.0 + i * 20.0, 174.0, 17.0);
+            const bool locked = (i < litCount) && (t > i * 0.14);
+            p->setBrush(locked ? QColor(cols[i].red(), cols[i].green(), cols[i].blue(), 46) : QColor("#101520"));
+            p->setPen(QPen(locked ? cols[i] : QColor("#2c374c"), 1.3));
+            p->drawRoundedRect(rowBox, 3.0, 3.0);
+            p->setPen(locked ? cols[i].lighter(125) : QColor("#4d5d78"));
+            p->drawText(rowBox, Qt::AlignCenter, rows[i]);
+        }
+        // Crackling electric arc into the title area on the right.
+        if (litCount == 3) {
+            p->setPen(QPen(cyan, 2.2));
+            const double j = std::sin(t * 48.0) * 8.0;
+            p->drawLine(QPointF(stage.left() + 190.0, cy), QPointF(stage.left() + 216.0, cy + j));
+            p->drawLine(QPointF(stage.left() + 216.0, cy + j), QPointF(stage.left() + 242.0, cy - j * 0.6));
+        }
+    } else if (clip == "warp") {
+        // Swirling time-vortex wormhole + Cybertruck warping through space-time!
+        const QPointF vc(stage.left() + 72.0, cy);
+        for (int i = 0; i < 5; ++i) {
+            const double rad = 10.0 + i * 9.0;
+            QColor wc = (i % 2 == 0) ? cyan : plasmaOrange;
+            wc.setAlpha(185 - i * 24);
+            p->setBrush(Qt::NoBrush);
+            p->setPen(QPen(wc, 2.2, Qt::SolidLine, Qt::RoundCap));
+            const int startAng = static_cast<int>((t * 280.0 + i * 55.0) * 16.0);
+            p->drawArc(QRectF(vc.x() - rad, vc.y() - rad * 0.72, rad * 2.0, rad * 1.44), startAng, 200 * 16);
+        }
+        const double truckScale = std::max(0.35, 1.15 - t * 0.65);
+        drawMiniCybertruck(p, vc.x() + (1.0 - t) * 45.0, vc.y() + 4.0, truckScale, amber, cyan, t * 40.0, true);
+    } else if (clip == "multiball" || clip == "jackpot") {
+        // Gothic Clock Tower blasted by repeated 1.21 GW lightning strikes + 3 bouncing arcade pinballs!
+        const bool flash = std::sin(t * 36.0) > -0.15;
+        drawMiniClockTower(p, stage.left() + 56.0, stage.bottom() - 3.0, stage.height() - 10.0,
+                           amber, cyan, flash, t);
+        // 3 lively chrome steel balls bouncing across the DMD stage!
+        for (int b = 0; b < 3; ++b) {
+            const double bx = stage.left() + 98.0 + std::abs(std::sin(t * (2.6 + b * 0.7) + b * 1.4)) * (stage.width() - 122.0);
+            const double by = stage.bottom() - 8.0 - std::abs(std::sin(t * (5.2 + b * 0.9) + b)) * (stage.height() - 24.0);
+            p->setBrush(b == 1 ? amber : QColor("#eef5ff"));
+            p->setPen(QPen(cyan, 1.2));
+            p->drawEllipse(QPointF(bx, by), 5.5, 5.5);
+        }
+    } else if (clip == "chapter") {
+        // Story Chapter Vignettes tailored to each of the 5 narrative chapters!
+        const int ch = m_backend->storyChapter();
+        if (ch == 2) {
+            // Chapter 1 -> 2: Arrived in 1955 Town Square — Clock Tower + Cybertruck!
+            drawMiniClockTower(p, stage.left() + 46.0, stage.bottom() - 3.0, stage.height() - 10.0,
+                               amber, cyan, false, t);
+            drawMiniCybertruck(p, stage.left() + 70.0 + t * 85.0, stage.bottom() - 14.0, 1.05, amber, cyan, t * 26.0, true);
+        } else if (ch == 3) {
+            // Chapter 2 -> 3: Flux Recharged — Pulsing Y-Core radiating neon rings!
+            const QPointF fc(stage.left() + 62.0, cy);
+            for (int i = 0; i < 3; ++i) {
+                const double rad = std::fmod(t * 75.0 + i * 20.0, 56.0);
+                QColor rc = amber;
+                rc.setAlphaF(1.0 - rad / 56.0);
+                p->setBrush(Qt::NoBrush);
+                p->setPen(QPen(rc, 2.0));
+                p->drawEllipse(fc, rad, rad * 0.75);
+            }
+            p->setPen(QPen(QColor("#ffffff"), 3.2, Qt::SolidLine, Qt::RoundCap));
+            p->drawLine(fc, fc + QPointF(-15.0, -13.0));
+            p->drawLine(fc, fc + QPointF(15.0, -13.0));
+            p->drawLine(fc, fc + QPointF(0.0, 18.0));
+        } else if (ch == 4) {
+            // Chapter 3 -> 4: Hoverboard Chase victory — glowing hoverboard banking over wave!
+            const double hx = stage.left() + 30.0 + t * 115.0;
+            const double hy = cy + std::sin(t * 10.0) * 8.0;
+            p->setPen(QPen(QColor("#ff3ea5"), 4.5, Qt::SolidLine, Qt::RoundCap));
+            p->drawLine(QPointF(hx - 20.0, hy + 8.0), QPointF(hx + 20.0, hy + 4.0));
+            p->setPen(QPen(cyan, 2.5, Qt::SolidLine, Qt::RoundCap));
+            p->drawLine(QPointF(hx - 14.0, hy + 13.0), QPointF(hx + 12.0, hy + 10.0));
+        } else {
+            // Chapter 4 -> 5 / Loop Complete: Storm Clock Tower + Electric Guitar Starburst!
+            drawMiniClockTower(p, stage.left() + 54.0, stage.bottom() - 3.0, stage.height() - 10.0,
+                               amber, cyan, true, t);
+            drawMiniCybertruck(p, stage.left() + 92.0 + t * 70.0, stage.bottom() - 14.0, 1.0, amber, cyan, t * 34.0, true);
+        }
+    } else if (clip == "tilt") {
+        // Swinging Tilt Pendulum slamming into the alarm ring!
+        const QPointF pivot(stage.left() + 64.0, stage.top() + 4.0);
+        const double ang = std::sin(t * 24.0) * 0.55;
+        const QPointF bob(pivot.x() + std::sin(ang) * 44.0, pivot.y() + std::cos(ang) * 44.0);
+        p->setPen(QPen(QColor("#ff3b30"), 2.4));
+        p->drawLine(pivot, bob);
+        p->setBrush(QColor("#ff3b30"));
+        p->drawEllipse(bob, 6.5, 6.5);
+    } else {
+        // "overdrive" / "extraball": Expanding Flux Y-Core Starburst!
+        const QPointF fc(stage.left() + 64.0, cy);
+        for (int i = 0; i < 4; ++i) {
+            const double rad = std::fmod(t * 95.0 + i * 18.0, 68.0);
+            QColor rc = (i % 2 == 0) ? amber : cyan;
+            rc.setAlphaF(qBound(0.0, 1.0 - rad / 68.0, 1.0));
+            p->setBrush(Qt::NoBrush);
+            p->setPen(QPen(rc, 2.2));
+            p->drawEllipse(fc, rad, rad * 0.72);
+        }
+        p->setPen(QPen(amber, 5.5, Qt::SolidLine, Qt::RoundCap));
+        p->drawLine(fc, fc + QPointF(-15.0, -13.0));
+        p->drawLine(fc, fc + QPointF(15.0, -13.0));
+        p->drawLine(fc, fc + QPointF(0.0, 18.0));
+        p->setPen(QPen(QColor("#ffffff"), 2.0, Qt::SolidLine, Qt::RoundCap));
+        p->drawLine(fc, fc + QPointF(-15.0, -13.0));
+        p->drawLine(fc, fc + QPointF(15.0, -13.0));
+        p->drawLine(fc, fc + QPointF(0.0, 18.0));
+    }
+
+    // Bold glowing arcade marquee headline & reward subtitle over right/center of cutscene!
+    const QRectF textBox(clip == "sequence" ? stage.left() + 196.0 : stage.left() + 106.0,
+                         stage.top() + 6.0,
+                         clip == "sequence" ? stage.width() - 204.0 : stage.width() - 114.0,
+                         stage.height() - 10.0);
+
+    // Subtle dark backing scrim behind cutscene headline for crisp readability.
+    p->setBrush(QColor(6, 9, 14, 155));
+    p->setPen(Qt::NoPen);
+    p->drawRoundedRect(textBox.adjusted(-4.0, 0.0, 2.0, 0.0), 4.0, 4.0);
+
+    const bool blink = std::sin(t * 16.0) > -0.35;
+    QFont hf("monospace");
+    hf.setPixelSize(m_backend->dmdTitle().size() > 22 ? 13 : 16);
+    hf.setBold(true);
+    p->setFont(hf);
+    const QColor headCol = (clip == "tilt") ? QColor("#ff453a")
+                         : (clip == "warp" || clip == "multiball") ? (blink ? cyan : QColor("#ffffff"))
+                                                                   : (blink ? amber : QColor("#ffffff"));
+    p->setPen(QColor(headCol.red(), headCol.green(), headCol.blue(), 110));
+    p->drawText(QRectF(textBox.left() + 1.0, textBox.top() + 5.0, textBox.width(), 24.0),
+                Qt::AlignCenter, m_backend->dmdTitle());
+    p->setPen(headCol);
+    p->drawText(QRectF(textBox.left(), textBox.top() + 4.0, textBox.width(), 24.0),
+                Qt::AlignCenter, m_backend->dmdTitle());
+
+    QFont sf("monospace");
+    sf.setPixelSize(11);
+    sf.setBold(true);
+    p->setFont(sf);
+    p->setPen(QColor("#e8f2ff"));
+    p->drawText(QRectF(textBox.left(), textBox.top() + 28.0, textBox.width(), 20.0),
+                Qt::AlignCenter, m_backend->dmdSubtitle());
+
+    drawTopMiniHud(p, r, amber, cyan);
+    p->restore();
+}
+
+void DmdDisplayItem::paint(QPainter *p) {
+    const int w = static_cast<int>(std::round(width()));
+    const int h = static_cast<int>(std::round(height()));
+    if (w <= 4 || h <= 4)
+        return;
+
+    const QRectF r(0.0, 0.0, w, h);
+    const QColor amber = m_accent.isValid() ? m_accent : QColor("#FFD60A");
+    const QColor cyan("#38E8FF");
+
+    // Deep pitch-black plasma glass backing.
+    p->fillRect(r, QColor("#06080d"));
+
+    if (m_backend) {
+        const double dmdTimer = m_backend->dmdTimer();
+        const double dmdDur = std::max(0.2, m_backend->dmdDuration());
+        if (dmdTimer > 0.01 && !m_backend->dmdClip().isEmpty()) {
+            const double t = qBound(0.0, 1.0 - dmdTimer / dmdDur, 1.0);
+            // Smooth arcade wipe-in / wipe-out transition.
+            const double alpha = qBound(0.0, std::min(t / 0.08, dmdTimer / 0.25), 1.0);
+            p->save();
+            p->setOpacity(alpha);
+            drawCutscene(p, r, m_backend->dmdClip(), t, amber, cyan);
+            p->restore();
+        } else {
+            drawScoreboard(p, r, amber, cyan);
+        }
+    }
+
+    // Blit pre-cached dot-matrix LED grid & tinted glass glare on top (<0.2ms!).
+    ensureDotMask(w, h);
+    p->drawImage(0, 0, m_dotMask);
+}

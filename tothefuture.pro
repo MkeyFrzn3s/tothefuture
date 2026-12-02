@@ -8,6 +8,7 @@ TEMPLATE = app
 HEADERS += \
     src/audio.h \
     src/backend.h \
+    src/dmddisplayitem.h \
     src/gamepad.h \
     src/highscores.h \
     src/physics.h \
@@ -18,6 +19,7 @@ HEADERS += \
 SOURCES += \
     src/audio.cpp \
     src/backend.cpp \
+    src/dmddisplayitem.cpp \
     src/gamepad.cpp \
     src/highscores.cpp \
     src/main.cpp \
