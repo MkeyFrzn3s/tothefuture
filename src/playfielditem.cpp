@@ -6,6 +6,7 @@
 #include <QPainter>
 #include <QPainterPath>
 #include <QRadialGradient>
+#include <QTransform>
 #include <QtMath>
 #include <algorithm>
 #include <cmath>
@@ -91,8 +92,13 @@ void PlayfieldItem::setBackendObject(QObject *obj) {
     if (m_backend)
         disconnect(m_backend, nullptr, this, nullptr);
     m_backend = next;
-    if (m_backend)
+    if (m_backend) {
         connect(m_backend, &Backend::frameUpdated, this, [this] { update(); });
+        connect(m_backend, &Backend::viewChanged, this, [this] {
+            m_staticCache = QImage();
+            update();
+        });
+    }
     m_staticCache = QImage();
     emit backendChanged();
     update();
@@ -1362,16 +1368,437 @@ void PlayfieldItem::drawStaticRailsAndPosts(QPainter *p, const QColor &accent) c
     p->restore();
 }
 
+QPointF PlayfieldItem::project3D(double x, double y, double z, bool view3D) const {
+    if (!view3D)
+        return {x, y};
+    // True 3D pinhole perspective projection for a classic 6-degree inclined
+    // pinball playfield viewed from a standing player's viewpoint at the lockbar!
+    // Effective view pitch combines the 6° table slope with the standing eye angle (21° total).
+    constexpr double sinA = 0.35836795; // sin(21 deg)
+    constexpr double cosA = 0.93358043; // cos(21 deg)
+    constexpr double focal = 2150.0;
+    constexpr double camDist = 2280.0;
+
+    const double wx = x - 270.0;
+    const double wy = 500.0 - y;
+    const double camY = wy * cosA + z * sinA;
+    const double camZ = camDist + wy * sinA - z * cosA;
+    const double invZ = focal / std::max(200.0, camZ);
+    return {270.0 + wx * invZ, 500.0 - camY * invZ};
+}
+
+double PlayfieldItem::perspectiveScale3D(double y, double z, bool view3D) const {
+    if (!view3D)
+        return 1.0;
+    constexpr double sinA = 0.35836795;
+    constexpr double cosA = 0.93358043;
+    constexpr double focal = 2150.0;
+    constexpr double camDist = 2280.0;
+    const double wy = 500.0 - y;
+    const double camZ = camDist + wy * sinA - z * cosA;
+    return focal / std::max(200.0, camZ);
+}
+
+QTransform PlayfieldItem::planeTransform(double z, bool view3D) const {
+    if (!view3D)
+        return QTransform();
+    const QPolygonF src({{0.0, 0.0}, {TableMetrics::Width, 0.0},
+                         {TableMetrics::Width, TableMetrics::Height}, {0.0, TableMetrics::Height}});
+    const QPolygonF dst({project3D(0.0, 0.0, z, true),
+                         project3D(TableMetrics::Width, 0.0, z, true),
+                         project3D(TableMetrics::Width, TableMetrics::Height, z, true),
+                         project3D(0.0, TableMetrics::Height, z, true)});
+    QTransform xf;
+    QTransform::quadToQuad(src, dst, xf);
+    return xf;
+}
+
+void PlayfieldItem::drawCabinet3DBackground(QPainter *p, const QColor &accent, const QColor &cyan) const {
+    // Grounded arcade cabinet floor shadow + recessed 3D dark brushed-metal
+    // backbox lower bulkhead facing the player at y = 0, z = 0..50!
+    p->save();
+
+    // Soft grounded shadow halo beneath the entire 6°-inclined cabinet footprint.
+    const QPolygonF foot({project3D(-22.0, -8.0, -4.0, true),
+                          project3D(562.0, -8.0, -4.0, true),
+                          project3D(572.0, 1026.0, -4.0, true),
+                          project3D(-32.0, 1026.0, -4.0, true)});
+    p->setBrush(QColor(0, 0, 0, 155));
+    p->setPen(Qt::NoPen);
+    p->drawPolygon(foot);
+
+    // 3D Backbox Lower Panel (vertical face rising at y = 0 from z = 0 to z = 54).
+    const QPointF bl = project3D(0.0, 0.0, 0.0, true);
+    const QPointF br = project3D(540.0, 0.0, 0.0, true);
+    const QPointF tr = project3D(540.0, 0.0, 54.0, true);
+    const QPointF tl = project3D(0.0, 0.0, 54.0, true);
+
+    QLinearGradient backGrad(tl.x(), tl.y(), tl.x(), bl.y());
+    backGrad.setColorAt(0.0, QColor("#242d3e"));
+    backGrad.setColorAt(0.45, QColor("#141a26"));
+    backGrad.setColorAt(1.0, QColor("#090c13"));
+    p->setBrush(backGrad);
+    p->setPen(QPen(QColor("#05070b"), 1.5));
+    p->drawPolygon(QPolygonF({tl, tr, br, bl}));
+
+    // Glowing recessed neon back-wall accent tube under the backbox lip!
+    QLinearGradient neon(tl.x() + 26.0, tl.y(), tr.x() - 26.0, tr.y());
+    neon.setColorAt(0.0, Qt::transparent);
+    neon.setColorAt(0.25, cyan);
+    neon.setColorAt(0.50, accent);
+    neon.setColorAt(0.75, cyan);
+    neon.setColorAt(1.0, Qt::transparent);
+    p->setPen(QPen(QBrush(neon), 3.0, Qt::SolidLine, Qt::RoundCap));
+    p->drawLine(project3D(36.0, 0.0, 44.0, true), project3D(504.0, 0.0, 44.0, true));
+
+    // Machined brushed-chrome top cabinet trim edge.
+    p->setPen(QPen(QColor("#9cb2cc"), 2.4, Qt::SolidLine, Qt::RoundCap));
+    p->drawLine(tl, tr);
+    p->setPen(QPen(QColor(255, 255, 255, 200), 0.9));
+    p->drawLine(tl, tr);
+
+    p->restore();
+}
+
+void PlayfieldItem::drawCabinet3DForeground(QPainter *p, const QColor &accent, const QColor &cyan) const {
+    // True 3D recessed inner mirrored sideblades, thick exterior brushed-stainless
+    // side rails, front brushed-chrome Lockbar, and subtle tempered cover-glass reflection!
+    p->save();
+    constexpr double wallH = 48.0;
+
+    // 1. Left & Right Recessed 3D Inner Cabinet Sideblades (rising from z=0 playfield edge to z=48 glass rail!).
+    const QPolygonF innerLeft({project3D(0.0, 0.0, 0.0, true),
+                               project3D(0.0, 1000.0, 0.0, true),
+                               project3D(0.0, 1000.0, wallH, true),
+                               project3D(0.0, 0.0, wallH, true)});
+    const QPolygonF innerRight({project3D(540.0, 0.0, 0.0, true),
+                                project3D(540.0, 1000.0, 0.0, true),
+                                project3D(540.0, 1000.0, wallH, true),
+                                project3D(540.0, 0.0, wallH, true)});
+
+    // Mirror-anodized inner sideblades reflecting playfield neon!
+    QLinearGradient bladeL(innerLeft[3], innerLeft[0]);
+    bladeL.setColorAt(0.0, QColor("#293447"));
+    bladeL.setColorAt(0.35, QColor(cyan.red(), cyan.green(), cyan.blue(), 46));
+    bladeL.setColorAt(0.72, QColor("#121824"));
+    bladeL.setColorAt(1.0, QColor("#080b12"));
+    p->setBrush(bladeL);
+    p->setPen(QPen(QColor("#05070c"), 1.2));
+    p->drawPolygon(innerLeft);
+
+    QLinearGradient bladeR(innerRight[3], innerRight[0]);
+    bladeR.setColorAt(0.0, QColor("#293447"));
+    bladeR.setColorAt(0.35, QColor(accent.red(), accent.green(), accent.blue(), 44));
+    bladeR.setColorAt(0.72, QColor("#121824"));
+    bladeR.setColorAt(1.0, QColor("#080b12"));
+    p->setBrush(bladeR);
+    p->drawPolygon(innerRight);
+
+    // 2. Outer 3D Cabinet Side Cheeks (sloping cleanly down outside the chrome side rails!).
+    const QPolygonF cheekL({project3D(-14.0, 0.0, wallH, true),
+                            project3D(-14.0, 1000.0, wallH, true),
+                            project3D(-18.0, 1018.0, 0.0, true),
+                            project3D(-16.0, 0.0, 0.0, true)});
+    const QPolygonF cheekR({project3D(554.0, 0.0, wallH, true),
+                            project3D(554.0, 1000.0, wallH, true),
+                            project3D(558.0, 1018.0, 0.0, true),
+                            project3D(556.0, 0.0, 0.0, true)});
+    QLinearGradient woodGrad(0.0, 100.0, 0.0, 980.0);
+    woodGrad.setColorAt(0.0, QColor("#161b26"));
+    woodGrad.setColorAt(0.5, QColor("#10141e"));
+    woodGrad.setColorAt(1.0, QColor("#090c12"));
+    p->setBrush(woodGrad);
+    p->setPen(QPen(QColor("#05070b"), 1.2));
+    p->drawPolygon(cheekL);
+    p->drawPolygon(cheekR);
+
+    // 3. Thick Brushed Stainless-Steel Top Side Rails (z = wallH, running full length of the 6° cabinet!).
+    const QPolygonF railL({project3D(-14.0, 0.0, wallH, true),
+                           project3D(0.0, 0.0, wallH, true),
+                           project3D(0.0, 1000.0, wallH, true),
+                           project3D(-14.0, 1000.0, wallH, true)});
+    const QPolygonF railR({project3D(540.0, 0.0, wallH, true),
+                           project3D(554.0, 0.0, wallH, true),
+                           project3D(554.0, 1000.0, wallH, true),
+                           project3D(540.0, 1000.0, wallH, true)});
+
+    QLinearGradient railGradL(railL[0].x(), 0.0, railL[1].x(), 0.0);
+    railGradL.setColorAt(0.0, QColor("#45546b"));
+    railGradL.setColorAt(0.42, QColor("#d5e3f4"));
+    railGradL.setColorAt(0.75, QColor("#8ea4be"));
+    railGradL.setColorAt(1.0, QColor("#2c374b"));
+    p->setBrush(railGradL);
+    p->setPen(QPen(QColor("#090d14"), 1.1));
+    p->drawPolygon(railL);
+
+    QLinearGradient railGradR(railR[0].x(), 0.0, railR[1].x(), 0.0);
+    railGradR.setColorAt(0.0, QColor("#2c374b"));
+    railGradR.setColorAt(0.28, QColor("#8ea4be"));
+    railGradR.setColorAt(0.62, QColor("#d5e3f4"));
+    railGradR.setColorAt(1.0, QColor("#45546b"));
+    p->setBrush(railGradR);
+    p->drawPolygon(railR);
+
+    // Glowing Omarchy accent pinstripe recessed along the outer side rail edges!
+    QColor pinCol = accent;
+    pinCol.setAlpha(155);
+    p->setPen(QPen(pinCol, 1.5, Qt::SolidLine, Qt::RoundCap));
+    p->drawLine(project3D(-14.0, 10.0, wallH, true), project3D(-14.0, 996.0, wallH, true));
+    p->drawLine(project3D(554.0, 10.0, wallH, true), project3D(554.0, 996.0, wallH, true));
+
+    // 4. Iconic Thick Brushed Stainless-Steel Front Lockbar (y = 996..1026, curving over the front cabinet lip!).
+    const QPolygonF lockTop({project3D(-16.0, 996.0, wallH + 2.0, true),
+                             project3D(556.0, 996.0, wallH + 2.0, true),
+                             project3D(558.0, 1018.0, wallH - 6.0, true),
+                             project3D(-18.0, 1018.0, wallH - 6.0, true)});
+    const QPolygonF lockFront({project3D(-18.0, 1018.0, wallH - 6.0, true),
+                               project3D(558.0, 1018.0, wallH - 6.0, true),
+                               project3D(558.0, 1020.0, 6.0, true),
+                               project3D(-18.0, 1020.0, 6.0, true)});
+
+    QLinearGradient lbTop(0.0, lockTop[0].y(), 0.0, lockTop[2].y());
+    lbTop.setColorAt(0.0, QColor("#7c91ab"));
+    lbTop.setColorAt(0.35, QColor("#edf5ff"));
+    lbTop.setColorAt(0.75, QColor("#9cb2cb"));
+    lbTop.setColorAt(1.0, QColor("#4a5a72"));
+    p->setBrush(lbTop);
+    p->setPen(QPen(QColor("#0a0e16"), 1.3));
+    p->drawPolygon(lockTop);
+
+    QLinearGradient lbFront(0.0, lockFront[0].y(), 0.0, lockFront[2].y());
+    lbFront.setColorAt(0.0, QColor("#364459"));
+    lbFront.setColorAt(0.4, QColor("#1b2332"));
+    lbFront.setColorAt(1.0, QColor("#090d14"));
+    p->setBrush(lbFront);
+    p->drawPolygon(lockFront);
+
+    // Subtle engraved "6° PITCH • TO THE FUTURE" badge centered on the brushed lockbar front!
+    const QRectF lbBadge(lockFront[0].x() + (lockFront[1].x() - lockFront[0].x()) * 0.5 - 86.0,
+                         (lockFront[0].y() + lockFront[2].y()) * 0.5 - 6.0, 172.0, 12.0);
+    QFont lf("monospace");
+    lf.setPixelSize(8);
+    lf.setBold(true);
+    p->setFont(lf);
+    p->setPen(QColor(accent.red(), accent.green(), accent.blue(), 195));
+    p->drawText(lbBadge, Qt::AlignCenter, QStringLiteral("6° INCLINE  •  TO THE FUTURE"));
+
+    // 5. Subtle Tempered Cover-Glass Specular Glare across the 3D top glass plane (z = wallH)!
+    const QPolygonF glassPlane({project3D(0.0, 0.0, wallH, true),
+                                project3D(540.0, 0.0, wallH, true),
+                                project3D(540.0, 996.0, wallH, true),
+                                project3D(0.0, 996.0, wallH, true)});
+    p->save();
+    QPainterPath gp;
+    gp.addPolygon(glassPlane);
+    p->setClipPath(gp);
+    QLinearGradient glare(glassPlane[0], glassPlane[2]);
+    glare.setColorAt(0.0, QColor(255, 255, 255, 16));
+    glare.setColorAt(0.24, QColor(255, 255, 255, 2));
+    glare.setColorAt(0.42, QColor(255, 255, 255, 14));
+    glare.setColorAt(0.48, QColor(255, 255, 255, 0));
+    glare.setColorAt(1.0, QColor(0, 0, 0, 10));
+    p->fillPath(gp, glare);
+    p->restore();
+
+    p->restore();
+}
+
+void PlayfieldItem::drawHabitrail3D(QPainter *p, const QVector<QPointF> &rawPts, const QColor &railTint,
+                                    const QColor &glowColor, double glow) const {
+    if (rawPts.size() < 2)
+        return;
+
+    // True 3D perspective elevated crystal-glass ramp!
+    // Every spline station is projected directly at real 3D height z = 44 * sin(pi * u),
+    // with vertical chrome riser stanchions standing from z=0 to z=elev and raised
+    // vertical glass sidewalls rising from z to z+12!
+    const auto pts = smoothSpline(rawPts, 10);
+    const int n = pts.size();
+    const double halfTrack = 11.0;
+
+    QVector<QPointF> deckShadow, center3D, leftFloor, rightFloor, leftRim, rightRim, sheenPts, deckFoot;
+    deckShadow.reserve(n);
+    center3D.reserve(n);
+    leftFloor.reserve(n);
+    rightFloor.reserve(n);
+    leftRim.reserve(n);
+    rightRim.reserve(n);
+    sheenPts.reserve(n);
+    deckFoot.reserve(n);
+
+    QPainterPath shadowPath, leftBasePath, rightBasePath, leftTopPath, rightTopPath, sheenPath;
+    for (int i = 0; i < n; ++i) {
+        const double u = static_cast<double>(i) / std::max(1, n - 1);
+        const double elev = std::sin(u * M_PI);
+        const double z = 44.0 * elev;
+        const double rimZ = z + 11.0;
+
+        const QPointF prev = pts[std::max(0, i - 1)];
+        const QPointF next = pts[std::min(n - 1, i + 1)];
+        double tx = next.x() - prev.x();
+        double ty = next.y() - prev.y();
+        const double len = std::hypot(tx, ty);
+        if (len > 1e-5) {
+            tx /= len;
+            ty /= len;
+        }
+        const double nx = -ty;
+        const double ny = tx;
+
+        const QPointF sh = project3D(pts[i].x() + 6.0 * elev, pts[i].y() + 8.0 * elev, 0.0, true);
+        const QPointF foot = project3D(pts[i].x(), pts[i].y(), 0.0, true);
+        const QPointF ctr = project3D(pts[i].x(), pts[i].y(), z, true);
+        const QPointF lf = project3D(pts[i].x() + nx * halfTrack, pts[i].y() + ny * halfTrack, z, true);
+        const QPointF rf = project3D(pts[i].x() - nx * halfTrack, pts[i].y() - ny * halfTrack, z, true);
+        const QPointF lr = project3D(pts[i].x() + nx * halfTrack, pts[i].y() + ny * halfTrack, rimZ, true);
+        const QPointF rr = project3D(pts[i].x() - nx * halfTrack, pts[i].y() - ny * halfTrack, rimZ, true);
+        const QPointF sp = project3D(pts[i].x() + nx * (halfTrack * 0.34), pts[i].y() + ny * (halfTrack * 0.34), z + 2.0, true);
+
+        deckShadow.append(sh);
+        deckFoot.append(foot);
+        center3D.append(ctr);
+        leftFloor.append(lf);
+        rightFloor.append(rf);
+        leftRim.append(lr);
+        rightRim.append(rr);
+        sheenPts.append(sp);
+
+        if (i == 0) {
+            shadowPath.moveTo(sh);
+            leftBasePath.moveTo(lf);
+            rightBasePath.moveTo(rf);
+            leftTopPath.moveTo(lr);
+            rightTopPath.moveTo(rr);
+            sheenPath.moveTo(sp);
+        } else {
+            shadowPath.lineTo(sh);
+            leftBasePath.lineTo(lf);
+            rightBasePath.lineTo(rf);
+            leftTopPath.lineTo(lr);
+            rightTopPath.lineTo(rr);
+            sheenPath.lineTo(sp);
+        }
+    }
+
+    p->save();
+
+    // 1. Cast shadow directly on the z = 0 inclined playfield deck below!
+    p->setBrush(Qt::NoBrush);
+    p->setPen(QPen(QColor(0, 0, 0, 62), 21.0, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    p->drawPath(shadowPath);
+
+    // 2. Vertical machined stainless-steel riser stanchions standing from z=0 up to the ramp underside!
+    for (double frac : {0.24, 0.50, 0.76}) {
+        const int idx = qBound(1, static_cast<int>(std::round(frac * (n - 1))), n - 2);
+        p->setBrush(QColor("#182030"));
+        p->setPen(QPen(QColor("#8aa0bc"), 1.0));
+        p->drawEllipse(deckFoot[idx], 4.4, 3.6);
+
+        p->setPen(QPen(QColor("#090d14"), 4.8, Qt::SolidLine, Qt::RoundCap));
+        p->drawLine(deckFoot[idx], center3D[idx]);
+        p->setPen(QPen(QColor("#b0c4dc"), 2.4, Qt::SolidLine, Qt::RoundCap));
+        p->drawLine(deckFoot[idx], center3D[idx]);
+        p->setPen(QPen(QColor("#ffffff"), 0.8, Qt::SolidLine, Qt::RoundCap));
+        p->drawLine(deckFoot[idx], center3D[idx]);
+
+        // Underside stainless mounting bracket cradle.
+        p->setPen(QPen(QColor("#7f96b2"), 2.8, Qt::SolidLine, Qt::RoundCap));
+        p->drawLine(leftFloor[idx], rightFloor[idx]);
+    }
+
+    // 3. Crystal-clear glass floor polygon.
+    QPolygonF floorPoly;
+    floorPoly.reserve(n * 2);
+    for (int i = 0; i < n; ++i)
+        floorPoly << leftFloor[i];
+    for (int i = n - 1; i >= 0; --i)
+        floorPoly << rightFloor[i];
+    QColor glassBody = glow > 0.12 ? glowColor : QColor(200, 236, 255);
+    glassBody.setAlphaF(0.14 + 0.22 * glow);
+    p->setPen(Qt::NoPen);
+    p->setBrush(glassBody);
+    p->drawPolygon(floorPoly);
+
+    // Curved specular refraction band along the clear glass floor.
+    p->setBrush(Qt::NoBrush);
+    p->setPen(QPen(QColor(255, 255, 255, static_cast<int>(40 + 52 * glow)), 4.6,
+                   Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    p->drawPath(sheenPath);
+
+    // 4. Vertical 3D transparent glass sidewalls rising from z to z+11!
+    auto drawSidewall3D = [&](const QVector<QPointF> &base, const QVector<QPointF> &top,
+                              const QPainterPath &baseP, const QPainterPath &topP) {
+        QPolygonF pane;
+        pane.reserve(n * 2);
+        for (int i = 0; i < n; ++i)
+            pane << base[i];
+        for (int i = n - 1; i >= 0; --i)
+            pane << top[i];
+        QColor paneCol = glow > 0.12 ? glowColor : QColor(195, 235, 255);
+        paneCol.setAlphaF(0.20 + 0.22 * glow);
+        p->setPen(Qt::NoPen);
+        p->setBrush(paneCol);
+        p->drawPolygon(pane);
+
+        QColor baseCol = glow > 0.12 ? glowColor : railTint;
+        baseCol.setAlphaF(0.40 + 0.35 * glow);
+        p->setBrush(Qt::NoBrush);
+        p->setPen(QPen(baseCol, 1.8, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        p->drawPath(baseP);
+
+        QColor rimBloom = glow > 0.12 ? glowColor : railTint;
+        rimBloom.setAlphaF(0.32 + 0.45 * glow);
+        p->setPen(QPen(rimBloom, 4.4, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        p->drawPath(topP);
+        QColor rimCore = glow > 0.12 ? glowColor.lighter(130) : QColor("#dcf0ff");
+        rimCore.setAlphaF(0.76 + 0.22 * glow);
+        p->setPen(QPen(rimCore, 1.8, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        p->drawPath(topP);
+        p->setPen(QPen(QColor(255, 255, 255, 240), 0.85, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        p->drawPath(topP);
+    };
+    drawSidewall3D(leftFloor, leftRim, leftBasePath, leftTopPath);
+    drawSidewall3D(rightFloor, rightRim, rightBasePath, rightTopPath);
+
+    // 5. Overhead 3D illuminated optical speed-gate arches bridging over the elevated glass ramp!
+    for (double frac : {0.34, 0.64}) {
+        const int idx = qBound(2, static_cast<int>(std::round(frac * (n - 1))), n - 3);
+        const double u = static_cast<double>(idx) / std::max(1, n - 1);
+        const double zApex = 44.0 * std::sin(u * M_PI) + 25.0;
+        const QPointF pL = leftRim[idx];
+        const QPointF pR = rightRim[idx];
+        const QPointF apex = project3D(pts[idx].x(), pts[idx].y(), zApex, true);
+
+        QPainterPath gateArch;
+        gateArch.moveTo(pL);
+        gateArch.quadTo(apex, pR);
+        QColor gateGlow = glow > 0.12 ? glowColor : railTint;
+        gateGlow.setAlphaF(0.45 + 0.50 * glow);
+        p->setBrush(Qt::NoBrush);
+        p->setPen(QPen(gateGlow, 4.8, Qt::SolidLine, Qt::RoundCap));
+        p->drawPath(gateArch);
+        p->setPen(QPen(QColor("#eef6ff"), 1.6, Qt::SolidLine, Qt::RoundCap));
+        p->drawPath(gateArch);
+
+        p->setBrush(glow > 0.12 ? QColor("#ffffff") : glowColor);
+        p->setPen(QPen(QColor("#0a0e16"), 0.8));
+        p->drawEllipse(pL, 2.3, 2.3);
+        p->drawEllipse(pR, 2.3, 2.3);
+    }
+
+    p->restore();
+}
+
 void PlayfieldItem::ensureStaticCache(int pixelW, int pixelH, double scale, double offsetX, double offsetY,
-                                      const QColor &accent, const QColor &cyan, const QString &era) {
+                                      const QColor &accent, const QColor &cyan, const QString &era, bool view3D) {
     const QSize targetSize(pixelW, pixelH);
     if (!m_staticCache.isNull() && m_cacheSize == targetSize && m_cacheAccent == accent &&
-        m_cacheRadius == m_cornerRadius && m_cacheEra == era) {
+        m_cacheRadius == m_cornerRadius && m_cacheEra == era && m_cacheView3D == view3D) {
         return;
     }
 
     m_staticCache = QImage(targetSize, QImage::Format_ARGB32_Premultiplied);
-    m_staticCache.fill(QColor("#0b0c10"));
+    m_staticCache.fill(QColor("#090b10"));
 
     QPainter cp(&m_staticCache);
     cp.setRenderHint(QPainter::Antialiasing, true);
@@ -1379,37 +1806,85 @@ void PlayfieldItem::ensureStaticCache(int pixelW, int pixelH, double scale, doub
     cp.translate(offsetX, offsetY);
     cp.scale(scale, scale);
 
-    QPainterPath clipPath;
-    clipPath.addRoundedRect(QRectF(0, 0, TableMetrics::Width, TableMetrics::Height), m_cornerRadius, m_cornerRadius);
-    cp.setClipPath(clipPath);
+    if (view3D) {
+        // 1. Studio floor shadow & 3D recessed backbox bulkhead behind the 6° inclined deck.
+        drawCabinet3DBackground(&cp, accent, cyan);
 
-    drawBackgroundArt(&cp, accent, cyan, era);
-    drawBallChannels(&cp, accent, cyan);
-    drawTimeSectorStatic(&cp, accent, cyan, era);
-    drawCabinetAndApron(&cp, accent, cyan);
-    drawStaticRailsAndPosts(&cp, accent);
-    drawChannelEntrancesStatic(&cp, accent, cyan, era);
+        // 2. Render the full z=0 playfield artwork & channels into an affine backing image first,
+        //    then perspective-project it at full opacity (1.0) so Qt's raster projective warper
+        //    preserves 100% of the painted character art, Cybertruck, and clearcoat vignettes!
+        const int deckW = std::max(540, static_cast<int>(std::round(TableMetrics::Width * scale * 1.15)));
+        const int deckH = std::max(1000, static_cast<int>(std::round(TableMetrics::Height * scale * 1.15)));
+        QImage deckImg(deckW, deckH, QImage::Format_ARGB32_Premultiplied);
+        deckImg.fill(QColor("#090c13"));
+        {
+            QPainter dp(&deckImg);
+            dp.setRenderHint(QPainter::Antialiasing, true);
+            dp.setRenderHint(QPainter::SmoothPixmapTransform, true);
+            dp.scale(static_cast<double>(deckW) / TableMetrics::Width,
+                     static_cast<double>(deckH) / TableMetrics::Height);
+            drawBackgroundArt(&dp, accent, cyan, era);
+            drawBallChannels(&dp, accent, cyan);
+            drawTimeSectorStatic(&dp, accent, cyan, era);
+            drawCabinetAndApron(&dp, accent, cyan);
+            drawStaticRailsAndPosts(&dp, accent);
+            drawChannelEntrancesStatic(&dp, accent, cyan, era);
+        }
 
-    if (m_backend) {
-        const auto &phys = m_backend->physics();
-        // Pre-render the base smooth crystal-glass habitrail chutes into the static cache!
-        drawHabitrail(&cp, phys.rampPath(), QColor("#b8c8df"), accent, 0.05);
-        const QColor portalCol = era == "1955" ? QColor("#FF9500") : cyan;
-        drawHabitrail(&cp, phys.portalRampPath(), portalCol.lighter(115), portalCol, 0.08);
+        cp.save();
+        cp.setTransform(planeTransform(0.0, true), true);
+        cp.drawImage(QRectF(0.0, 0.0, TableMetrics::Width, TableMetrics::Height), deckImg);
+        cp.restore();
+
+        // 3. Subtle 3D vertical extrusion cap on interior stainless walls & F-L-X fins at z=7!
+        cp.save();
+        cp.setOpacity(0.85);
+        cp.setTransform(planeTransform(7.0, true), true);
+        drawStaticRailsAndPosts(&cp, accent);
+        cp.restore();
+
+        // 4. True 3D elevated crystal-glass ramps rising physically in +Z above the inclined deck!
+        if (m_backend) {
+            const auto &phys = m_backend->physics();
+            drawHabitrail3D(&cp, phys.rampPath(), QColor("#b8c8df"), accent, 0.06);
+            const QColor portalCol = era == "1955" ? QColor("#FF9500") : cyan;
+            drawHabitrail3D(&cp, phys.portalRampPath(), portalCol.lighter(115), portalCol, 0.10);
+        }
+
+        // 5. Recessed 3D inner sideblades, brushed chrome side rails, front Lockbar & cover glass!
+        drawCabinet3DForeground(&cp, accent, cyan);
+    } else {
+        QPainterPath clipPath;
+        clipPath.addRoundedRect(QRectF(0, 0, TableMetrics::Width, TableMetrics::Height), m_cornerRadius, m_cornerRadius);
+        cp.setClipPath(clipPath);
+
+        drawBackgroundArt(&cp, accent, cyan, era);
+        drawBallChannels(&cp, accent, cyan);
+        drawTimeSectorStatic(&cp, accent, cyan, era);
+        drawCabinetAndApron(&cp, accent, cyan);
+        drawStaticRailsAndPosts(&cp, accent);
+        drawChannelEntrancesStatic(&cp, accent, cyan, era);
+
+        if (m_backend) {
+            const auto &phys = m_backend->physics();
+            drawHabitrail(&cp, phys.rampPath(), QColor("#b8c8df"), accent, 0.05);
+            const QColor portalCol = era == "1955" ? QColor("#FF9500") : cyan;
+            drawHabitrail(&cp, phys.portalRampPath(), portalCol.lighter(115), portalCol, 0.08);
+        }
+
+        QColor frameCol = accent;
+        frameCol.setAlpha(135);
+        cp.setBrush(Qt::NoBrush);
+        cp.setPen(QPen(frameCol, 2.0));
+        cp.drawRoundedRect(QRectF(1.0, 1.0, TableMetrics::Width - 2.0, TableMetrics::Height - 2.0),
+                           m_cornerRadius, m_cornerRadius);
     }
-
-    // Crisp outer cabinet lockbar edge bezel in Omarchy accent.
-    QColor frameCol = accent;
-    frameCol.setAlpha(135);
-    cp.setBrush(Qt::NoBrush);
-    cp.setPen(QPen(frameCol, 2.0));
-    cp.drawRoundedRect(QRectF(1.0, 1.0, TableMetrics::Width - 2.0, TableMetrics::Height - 2.0),
-                       m_cornerRadius, m_cornerRadius);
 
     m_cacheSize = targetSize;
     m_cacheAccent = accent;
     m_cacheRadius = m_cornerRadius;
     m_cacheEra = era;
+    m_cacheView3D = view3D;
 }
 
 void PlayfieldItem::drawFluxCore(QPainter *p, const QColor &accent, const QColor &cyan) const {
@@ -1937,33 +2412,55 @@ void PlayfieldItem::paint(QPainter *p) {
     const QColor accent = m_accent.isValid() ? m_accent : QColor("#FFD60A");
     const QColor cyan("#38E8FF");
     const QString era = m_backend ? m_backend->timeEra() : QStringLiteral("1985");
+    const bool view3D = m_backend ? m_backend->view3D() : true;
 
-    const double scale = std::min(static_cast<double>(w) / TableMetrics::Width,
-                                  static_cast<double>(h) / TableMetrics::Height);
-    const double tableW = TableMetrics::Width * scale;
-    const double tableH = TableMetrics::Height * scale;
-    const double offsetX = (w - tableW) * 0.5;
-    const double offsetY = (h - tableH) * 0.5;
+    // Fit entire 3D 6°-inclined cabinet (including chrome side rails & front lockbar)
+    // cleanly inside the viewport with zero clipping, or exact 540x1000 in 2D mode.
+    double scale = 1.0;
+    double offsetX = 0.0;
+    double offsetY = 0.0;
+    if (view3D) {
+        constexpr double minX = -24.0;
+        constexpr double maxX = 564.0;
+        constexpr double minY = 50.0;
+        constexpr double maxY = 1020.0;
+        const double spanW = maxX - minX;
+        const double spanH = maxY - minY;
+        scale = std::min(static_cast<double>(w) / spanW, static_cast<double>(h) / spanH);
+        offsetX = (w - spanW * scale) * 0.5 - minX * scale;
+        offsetY = (h - spanH * scale) * 0.5 - minY * scale;
+    } else {
+        scale = std::min(static_cast<double>(w) / TableMetrics::Width,
+                         static_cast<double>(h) / TableMetrics::Height);
+        offsetX = (w - TableMetrics::Width * scale) * 0.5;
+        offsetY = (h - TableMetrics::Height * scale) * 0.5;
+    }
 
-    // 1. Blit pre-rendered static playfield cache at exact 1:1 pixel ratio (<0.5ms!).
-    ensureStaticCache(w, h, scale, offsetX, offsetY, accent, cyan, era);
+    // 1. Blit pre-rendered static 3D/2D cabinet cache at exact 1:1 pixel ratio (<0.5ms!).
+    ensureStaticCache(w, h, scale, offsetX, offsetY, accent, cyan, era, view3D);
 
     const double shakePxX = m_backend ? m_backend->physics().shakeX() * scale : 0.0;
     const double shakePxY = m_backend ? m_backend->physics().shakeY() * scale : 0.0;
     if (std::abs(shakePxX) > 0.2 || std::abs(shakePxY) > 0.2)
-        p->fillRect(QRect(0, 0, w, h), QColor("#0b0c10"));
+        p->fillRect(QRect(0, 0, w, h), QColor("#090b10"));
     p->drawImage(QPointF(shakePxX, shakePxY), m_staticCache);
 
     if (!m_backend)
         return;
 
-    // 2. Render ONLY dynamic moving/glowing game elements on top!
+    // 2. Render dynamic moving/glowing game elements with true 3D height extrusion!
     p->setRenderHint(QPainter::Antialiasing, true);
     p->save();
     p->translate(offsetX + shakePxX, offsetY + shakePxY);
     p->scale(scale, scale);
 
     const auto &phys = m_backend->physics();
+
+    // --- LAYER A: Flush playfield inserts & lights on the z = 0 inclined deck ---
+    p->save();
+    if (view3D)
+        p->setTransform(planeTransform(0.0, true), true);
+
     drawFluxCore(p, accent, cyan);
     drawCybertruckOverlay(p, accent, cyan, m_backend->speedMph());
     drawSequenceAndSpeedArrows(p, accent, cyan);
@@ -2021,76 +2518,67 @@ void PlayfieldItem::paint(QPainter *p) {
                        QStringLiteral("LOCK"));
     }
 
-    // Real molded silicone rubber slingshots with screen-printed Lexan covers & chrome acorn nuts!
-    drawRubberSlingshot(p, {92, 694}, {92, 786}, {140, 822}, accent, phys.leftSlingshotFlash(), false);
-    drawRubberSlingshot(p, {412, 694}, {412, 786}, {364, 822}, accent, phys.rightSlingshotFlash(), true);
-
-    // Center Rubber Drain Post between the bottom flippers!
-    drawCenterPost(p, accent);
-
-    // 3 Tesla Coil Pop Bumpers.
-    for (const auto &b : phys.bumpers()) {
-        const double r = b.radius + b.flash * 4.0;
-        if (b.flash > 0.02) {
-            QRadialGradient bg(b.center, r * 1.55);
-            QColor glow = b.flash > 0.15 ? QColor("#ffffff") : accent;
-            glow.setAlphaF(0.25 + 0.55 * b.flash);
-            bg.setColorAt(0.0, glow);
-            bg.setColorAt(1.0, Qt::transparent);
-            p->setBrush(bg);
-            p->setPen(Qt::NoPen);
-            p->drawEllipse(b.center, r * 1.55, r * 1.55);
-        }
-
-        p->setBrush(b.flash > 0.2 ? accent : QColor("#181e2c"));
-        p->setPen(QPen(b.flash > 0.2 ? QColor("#ffffff") : accent, 3.0));
-        p->drawEllipse(b.center, r, r);
-
-        p->setBrush(QColor("#0d111a"));
-        p->setPen(QPen(cyan, 1.5));
-        p->drawEllipse(b.center, r * 0.52, r * 0.52);
-
-        p->setPen(QPen(b.flash > 0.15 ? QColor("#ffffff") : accent, 2.0, Qt::SolidLine, Qt::RoundCap));
-        p->drawLine(QPointF(b.center.x() + 2, b.center.y() - 7), QPointF(b.center.x() - 3, b.center.y() + 1));
-        p->drawLine(QPointF(b.center.x() - 3, b.center.y() + 1), QPointF(b.center.x() + 3, b.center.y() + 1));
-        p->drawLine(QPointF(b.center.x() + 3, b.center.y() + 1), QPointF(b.center.x() - 2, b.center.y() + 7));
-    }
-
-    // Left 1-9-5 Flux Drop Targets + circular backlit jewel lenses beside each target!
+    // Target backlit jewel lenses flush on playfield deck.
     for (const auto &d : phys.dropTargets()) {
-        QColor col = d.dropped ? QColor("#2a3242") : (d.flash > 0.1 ? QColor("#ffffff") : accent);
-        p->setPen(QPen(col, d.dropped ? 3.0 : 7.0, Qt::SolidLine, Qt::RoundCap));
-        p->drawLine(d.a, d.b);
         const QPointF mid = (d.a + d.b) * 0.5;
         drawCircleInsert(p, {mid.x() + 20.0, mid.y()}, 9.5, accent,
                          d.dropped ? 0.08 : (0.62 + 0.38 * d.flash), d.label);
     }
-
-    // Right Bully targets + Upper Time Sector G-P-U targets with backlit circular jewel lenses!
     for (const auto &s : phys.standupTargets()) {
+        const QPointF mid = (s.a + s.b) * 0.5;
         if (s.isUpperSector) {
-            const QColor col = s.flash > 0.1 ? QColor("#ffffff") : (s.lit ? accent : cyan);
-            p->setPen(QPen(col, 6.5, Qt::SolidLine, Qt::RoundCap));
-            p->drawLine(s.a, s.b);
-            const QPointF mid = (s.a + s.b) * 0.5;
             drawCircleInsert(p, {mid.x() + 5.0, mid.y() - 14.0}, 9.5, s.lit ? accent : cyan,
                              s.lit ? 1.0 : (0.28 + s.flash * 0.7), s.label);
         } else {
-            QColor col = s.flash > 0.1 ? QColor("#ffffff") : (m_backend->storyChapter() == 3 ? cyan : accent);
-            p->setPen(QPen(col, 6.5, Qt::SolidLine, Qt::RoundCap));
-            p->drawLine(s.a, s.b);
-            const QPointF mid = (s.a + s.b) * 0.5;
             drawCircleInsert(p, {mid.x() - 18.0, mid.y()}, 8.0, m_backend->storyChapter() == 3 ? cyan : accent,
                              m_backend->storyChapter() == 3 ? (0.6 + 0.4 * s.flash) : (0.2 + s.flash * 0.8));
         }
     }
 
-    drawSpinner(p, accent, cyan);
+    // Dynamic ramp 1-2-3 entry arrows & vortex on deck (skip 2D habitrail glow when 3D).
+    if (!view3D) {
+        drawRampDynamic(p, accent, cyan);
+        drawPortalRampDynamic(p, accent, cyan);
+    } else {
+        // Draw flush 1-2-3 arrows & portal vortex on z=0 deck without the 2D habitrail overlay.
+        const double rGlow = phys.rampGlow();
+        const bool chHi = (m_backend->storyChapter() == 1 || m_backend->storyChapter() == 4 ||
+                           (m_backend->storyChapter() == 5 && m_backend->multiballActive()));
+        const int cStreak = m_backend->cyberRampStreak();
+        const double wave = 0.5 + 0.5 * std::sin(m_backend->fluxPulse() * 2.6);
+        const QPointF cPts[3] = {{138.0, 360.0}, {121.0, 370.0}, {104.0, 380.0}};
+        for (int i = 0; i < 3; ++i) {
+            const bool earned = (i < cStreak);
+            const bool nextT = (i == cStreak);
+            const double lit = earned ? 1.0 : std::max(rGlow, nextT ? (0.35 + 0.60 * wave) : (chHi ? 0.22 : 0.10));
+            drawArrowInsert(p, cPts[i], -62.0, 9.2, earned ? accent : (chHi ? accent : cyan), lit, QString::number(i + 1));
+        }
 
-    // Realistic Williams/Stern Manual Spring Plunger Assembly in right shooter lane:
-    // tapered black vulcanized rubber tip -> flat tip washer -> 3D helical steel
-    // compression spring wrapped around a polished chrome shooter rod -> E-clip &
-    // bottom steel barrel bushing housing!
+        const double pGlow = phys.portalRampGlow();
+        const double pPulse = 0.4 + 0.45 * std::sin(m_backend->fluxPulse() * 2.4);
+        const QColor portalCol = m_backend->timeEra() == "1955" ? QColor("#FF9500") : cyan;
+        const int pStreak = m_backend->portalRampStreak();
+        const double pWave = 0.5 + 0.5 * std::sin(m_backend->fluxPulse() * 2.6 + 1.1);
+        const QPointF pPts[3] = {{386.0, 428.0}, {396.0, 401.0}, {406.0, 375.0}};
+        for (int i = 0; i < 3; ++i) {
+            const bool earned = (i < pStreak);
+            const bool nextT = (i == pStreak);
+            const double aLit = earned ? 1.0 : std::max(pGlow, nextT ? (0.38 + 0.58 * pWave) : 0.14);
+            drawArrowInsert(p, pPts[i], 18.0, 9.5, earned ? accent : portalCol, aLit, QString::number(i + 1));
+        }
+        drawPillInsert(p, QRectF(378.0, 326.0, 56.0, 14.0), portalCol, std::max(pGlow, pPulse) * 0.90, QStringLiteral("WARP"));
+        drawCircleInsert(p, {386.0, 102.0}, 12.0, portalCol, 0.55 + 0.45 * pGlow,
+                         m_backend->timeEra() == "1955" ? QStringLiteral("85") : QStringLiteral("55"));
+    }
+
+    // Center Rubber Drain Post + Spring Plunger + Spinner on deck (slightly elevated in 3D!).
+    if (!view3D) {
+        drawRubberSlingshot(p, {92, 694}, {92, 786}, {140, 822}, accent, phys.leftSlingshotFlash(), false);
+        drawRubberSlingshot(p, {412, 694}, {412, 786}, {364, 822}, accent, phys.rightSlingshotFlash(), true);
+        drawCenterPost(p, accent);
+    }
+
+    // Spring Plunger assembly in right shooter lane (tracks physical striker position).
     {
         const double pull = phys.plungerPull();
         const double headY = phys.plungerHeadY();
@@ -2102,13 +2590,10 @@ void PlayfieldItem::paint(QPainter *p) {
         const int coils = 10;
 
         p->save();
-
-        // 1. Cast shadow beneath rod & spring inside the milled shooter trough.
         p->setBrush(QColor(0, 0, 0, 125));
         p->setPen(Qt::NoPen);
         p->drawRoundedRect(QRectF(cx - 8.0 + 2.0, headY + 3.0, 16.0, bushingY - headY), 4.0, 4.0);
 
-        // 2. Back half of helical compression spring coils (darker shaded steel behind the rod).
         if (springBot > springTop + 4.0) {
             const double pitch = (springBot - springTop) / coils;
             p->setBrush(Qt::NoBrush);
@@ -2120,7 +2605,6 @@ void PlayfieldItem::paint(QPainter *p) {
             }
         }
 
-        // 3. Polished stainless-steel shooter rod running straight down through the spring!
         const QRectF rodRect(cx - 3.6, headY + 8.0, 7.2, 998.0 - (headY + 8.0));
         QLinearGradient rodGrad(rodRect.left(), 0.0, rodRect.right(), 0.0);
         rodGrad.setColorAt(0.0, QColor("#2a3548"));
@@ -2131,7 +2615,6 @@ void PlayfieldItem::paint(QPainter *p) {
         p->setPen(QPen(QColor("#0a0e16"), 0.8));
         p->drawRect(rodRect);
 
-        // 4. Front half of 3D helical steel spring coils wrapping OVER the chrome rod!
         if (springBot > springTop + 4.0) {
             const double pitch = (springBot - springTop) / coils;
             const QColor coilBody = pull > 0.75 ? QColor("#ffd470") : QColor("#b4c6dc");
@@ -2148,7 +2631,6 @@ void PlayfieldItem::paint(QPainter *p) {
             }
         }
 
-        // 5. Flat machined steel tip washer right underneath the black rubber tip.
         const QRectF washer(cx - 9.5, washerY - 1.5, 19.0, 3.2);
         QLinearGradient wg(washer.left(), 0.0, washer.right(), 0.0);
         wg.setColorAt(0.0, QColor("#45546a"));
@@ -2158,7 +2640,6 @@ void PlayfieldItem::paint(QPainter *p) {
         p->setPen(QPen(QColor("#090d14"), 0.9));
         p->drawRoundedRect(washer, 1.2, 1.2);
 
-        // 6. Authentic tapered black vulcanized rubber shooter tip (dome striker cap!).
         QPainterPath tipPath;
         tipPath.moveTo(cx - 6.8, washerY - 1.5);
         tipPath.lineTo(cx - 5.4, headY + 3.2);
@@ -2175,12 +2656,10 @@ void PlayfieldItem::paint(QPainter *p) {
         p->setPen(QPen(pull > 0.08 ? accent : QColor("#5c6d88"), 1.0));
         p->drawPath(tipPath);
 
-        // Glossy curved rubber dome glint on tip cap.
         p->setBrush(QColor(255, 255, 255, 95));
         p->setPen(Qt::NoPen);
         p->drawEllipse(QPointF(cx - 1.5, headY + 3.5), 2.0, 1.2);
 
-        // 7. Bottom E-Clip retaining collar & brushed-steel cabinet barrel housing flange!
         p->setBrush(QColor("#8aa0bc"));
         p->setPen(QPen(QColor("#090d14"), 0.9));
         p->drawRoundedRect(QRectF(cx - 10.5, bushingY - 2.0, 21.0, 3.0), 1.0, 1.0);
@@ -2194,39 +2673,277 @@ void PlayfieldItem::paint(QPainter *p) {
         p->setBrush(flg);
         p->setPen(QPen(QColor("#070a10"), 1.1));
         p->drawRoundedRect(flange, 2.5, 2.5);
-        // Twin hex bolts securing the shooter barrel plate.
         for (double bx : {493.5, 516.5}) {
             p->setBrush(QColor("#dce6f5"));
             p->setPen(QPen(QColor("#0a0e16"), 0.8));
             p->drawEllipse(QPointF(bx, bushingY + 6.5), 2.1, 2.1);
         }
-
         p->restore();
     }
 
-    drawRampDynamic(p, accent, cyan);
-    drawPortalRampDynamic(p, accent, cyan);
+    drawSpinner(p, accent, cyan);
+    p->restore(); // End z=0 deck transform
 
-    for (const auto &ball : phys.balls())
-        if (!ball.onRamp)
-            drawBall(p, ball, accent);
+    // --- LAYER B: 3D Extruded Hardware (Bumpers, Targets, Slingshots, Flippers, Center Post, Balls) ---
+    if (view3D) {
+        // 1. 3D Extruded Drop Targets (1-9-5) & Standup Targets (G-P-U, B1-B2) standing up from z=0 to z=16!
+        auto drawExtrudedTarget = [&](QPointF a, QPointF b, const QColor &col, double hZ) {
+            const QPointF a0 = project3D(a.x(), a.y(), 0.0, true);
+            const QPointF b0 = project3D(b.x(), b.y(), 0.0, true);
+            const QPointF a1 = project3D(a.x(), a.y(), hZ, true);
+            const QPointF b1 = project3D(b.x(), b.y(), hZ, true);
+            p->setBrush(col.darker(155));
+            p->setPen(QPen(QColor("#080c14"), 1.0));
+            p->drawPolygon(QPolygonF({a0, b0, b1, a1}));
+            p->setPen(QPen(col.lighter(115), 4.0, Qt::SolidLine, Qt::RoundCap));
+            p->drawLine(a1, b1);
+            p->setPen(QPen(QColor("#ffffff"), 1.1, Qt::SolidLine, Qt::RoundCap));
+            p->drawLine(a1, b1);
+        };
+        for (const auto &d : phys.dropTargets()) {
+            const QColor col = d.dropped ? QColor("#2a3242") : (d.flash > 0.1 ? QColor("#ffffff") : accent);
+            drawExtrudedTarget(d.a, d.b, col, d.dropped ? 2.5 : 15.0);
+        }
+        for (const auto &s : phys.standupTargets()) {
+            const QColor col = s.isUpperSector
+                                   ? (s.flash > 0.1 ? QColor("#ffffff") : (s.lit ? accent : cyan))
+                                   : (s.flash > 0.1 ? QColor("#ffffff") : (m_backend->storyChapter() == 3 ? cyan : accent));
+            drawExtrudedTarget(s.a, s.b, col, 16.0);
+        }
 
-    for (const auto &f : phys.flippers())
-        drawFlipper(p, f, accent);
+        // 2. 3D Cylindrical Tesla Coil Pop Bumpers (deck shadow + vertical glowing coil skirt + raised cap at z=24!).
+        for (const auto &b : phys.bumpers()) {
+            const double r = b.radius + b.flash * 3.5;
+            const QPointF base = project3D(b.center.x(), b.center.y(), 0.0, true);
+            const QPointF top = project3D(b.center.x(), b.center.y(), 24.0, true);
+            const double sBase = perspectiveScale3D(b.center.y(), 0.0, true);
+            const double sTop = perspectiveScale3D(b.center.y(), 24.0, true);
+            const double rxB = r * sBase;
+            const double ryB = r * sBase * 0.90;
+            const double rxT = r * sTop;
+            const double ryT = r * sTop * 0.90;
 
-    for (const auto &ball : phys.balls())
-        if (ball.onRamp)
-            drawBall(p, ball, accent);
+            // Playfield glow & cast shadow.
+            p->setBrush(QColor(0, 0, 0, 145));
+            p->setPen(Qt::NoPen);
+            p->drawEllipse(base + QPointF(3.0, 4.0), rxB * 1.12, ryB * 1.12);
+            if (b.flash > 0.02) {
+                QRadialGradient bg(base, rxB * 1.8);
+                QColor glow = b.flash > 0.15 ? QColor("#ffffff") : accent;
+                glow.setAlphaF(0.28 + 0.55 * b.flash);
+                bg.setColorAt(0.0, glow);
+                bg.setColorAt(1.0, Qt::transparent);
+                p->setBrush(bg);
+                p->drawEllipse(base, rxB * 1.8, ryB * 1.8);
+            }
 
-    for (const auto &sp : phys.sparks()) {
-        const double alpha = qBound(0.0, sp.life / sp.maxLife, 1.0);
-        QColor sc = sp.accentColor ? accent : cyan;
-        sc.setAlphaF(alpha);
-        p->setBrush(sc);
-        p->setPen(Qt::NoPen);
-        p->drawEllipse(QPointF(sp.x, sp.y), 2.5 * alpha + 0.8, 2.5 * alpha + 0.8);
+            // Brushed chrome lower bumper skirt + extruded translucent glowing coil cylinder!
+            p->setBrush(QColor("#2c374c"));
+            p->setPen(QPen(QColor("#8ea5c2"), 1.5));
+            p->drawEllipse(base, rxB * 1.04, ryB * 1.04);
+
+            QLinearGradient cyl(top.x() - rxT, 0.0, top.x() + rxT, 0.0);
+            cyl.setColorAt(0.0, QColor("#121826"));
+            cyl.setColorAt(0.30, b.flash > 0.15 ? QColor("#ffffff") : accent);
+            cyl.setColorAt(0.55, cyan.darker(110));
+            cyl.setColorAt(1.0, QColor("#0d121e"));
+            QPolygonF skirt;
+            skirt << QPointF(base.x() - rxB * 0.88, base.y())
+                  << QPointF(base.x() + rxB * 0.88, base.y())
+                  << QPointF(top.x() + rxT * 0.96, top.y())
+                  << QPointF(top.x() - rxT * 0.96, top.y());
+            p->setBrush(cyl);
+            p->setPen(Qt::NoPen);
+            p->drawPolygon(skirt);
+
+            // Raised 3D Pop Bumper Dome Cap at z = 24!
+            QRadialGradient capGrad(top.x() - rxT * 0.25, top.y() - ryT * 0.25, rxT * 1.2);
+            capGrad.setColorAt(0.0, b.flash > 0.2 ? QColor("#ffffff") : QColor("#2a354b"));
+            capGrad.setColorAt(0.7, b.flash > 0.2 ? accent : QColor("#161d2b"));
+            capGrad.setColorAt(1.0, QColor("#0a0e17"));
+            p->setBrush(capGrad);
+            p->setPen(QPen(b.flash > 0.2 ? QColor("#ffffff") : accent, 2.8));
+            p->drawEllipse(top, rxT, ryT);
+
+            p->setBrush(QColor("#0d111a"));
+            p->setPen(QPen(cyan, 1.5));
+            p->drawEllipse(top, rxT * 0.52, ryT * 0.52);
+
+            // Glowing lightning bolt emblem on top dome cap.
+            p->setPen(QPen(b.flash > 0.15 ? QColor("#ffffff") : accent, 2.0, Qt::SolidLine, Qt::RoundCap));
+            p->drawLine(top + QPointF(2.0, -6.5), top + QPointF(-3.0, 0.8));
+            p->drawLine(top + QPointF(-3.0, 0.8), top + QPointF(3.0, 0.8));
+            p->drawLine(top + QPointF(3.0, 0.8), top + QPointF(-2.0, 6.5));
+        }
+
+        // 3. 3D Layered Slingshots: cast shadow on z=0, molded rubber ring on z=7,
+        //    and screen-printed glossy Lexan cover hovering cleanly at z=16!
+        {
+            p->save();
+            p->setTransform(planeTransform(7.0, true), true);
+            drawRubberSlingshot(p, {92, 694}, {92, 786}, {140, 822}, accent, phys.leftSlingshotFlash(), false);
+            drawRubberSlingshot(p, {412, 694}, {412, 786}, {364, 822}, accent, phys.rightSlingshotFlash(), true);
+            p->restore();
+
+            // Hovering top bevel pass at z=15 adds unmistakable 3D plastic-over-rubber depth!
+            p->save();
+            p->setTransform(planeTransform(15.0, true), true);
+            drawRubberSlingshot(p, {92, 694}, {92, 786}, {140, 822}, accent, phys.leftSlingshotFlash(), false);
+            drawRubberSlingshot(p, {412, 694}, {412, 786}, {364, 822}, accent, phys.rightSlingshotFlash(), true);
+            p->restore();
+        }
+
+        // 4. 3D Extruded Center Rubber Drain Post (z=0 -> z=14).
+        {
+            p->save();
+            p->setTransform(planeTransform(0.0, true), true);
+            drawCenterPost(p, accent);
+            p->restore();
+            p->save();
+            p->setTransform(planeTransform(12.0, true), true);
+            drawCenterPost(p, accent);
+            p->restore();
+        }
+
+        // 5. Active 3D Elevated Glass Ramp glow when ball is zooming up a ramp!
+        if (phys.rampGlow() > 0.08)
+            drawHabitrail3D(p, phys.rampPath(), accent, accent, phys.rampGlow());
+        if (phys.portalRampGlow() > 0.08) {
+            const QColor portalCol = m_backend->timeEra() == "1955" ? QColor("#FF9500") : cyan;
+            drawHabitrail3D(p, phys.portalRampPath(), portalCol.lighter(120), portalCol, phys.portalRampGlow());
+        }
+
+        // 6. Helper: true 3D perspective-scaled Chrome Steel Pinball!
+        auto drawBall3D = [&](const PinballBall &b) {
+            const double rampZ = b.onRamp ? (44.0 * std::sin(qBound(0.0, b.rampProgress, 1.0) * M_PI) + 4.0) : 0.0;
+            const double ballZ = b.radius + rampZ;
+            const QPointF shPos = project3D(b.x + 3.0 + rampZ * 0.16, b.y + 3.5 + rampZ * 0.14, 0.0, true);
+            const double sSh = perspectiveScale3D(b.y, 0.0, true);
+            const QPointF pos = project3D(b.x, b.y, ballZ, true);
+            const double sBall = perspectiveScale3D(b.y, ballZ, true);
+            const double rr = b.radius * sBall;
+
+            p->save();
+            // Glowing motion trail in 3D space.
+            if (b.trail.size() >= 2) {
+                for (int i = 1; i < b.trail.size(); ++i) {
+                    const double alpha = (1.0 - static_cast<double>(i) / b.trail.size()) * (b.onRamp ? 0.58 : 0.30);
+                    QColor tc = b.onRamp ? accent : QColor("#7CE8FF");
+                    tc.setAlphaF(alpha);
+                    const QPointF tp0 = project3D(b.trail[i - 1].x(), b.trail[i - 1].y(), ballZ, true);
+                    const QPointF tp1 = project3D(b.trail[i].x(), b.trail[i].y(), ballZ, true);
+                    p->setPen(QPen(tc, rr * (1.15 - 0.75 * i / b.trail.size()), Qt::SolidLine, Qt::RoundCap));
+                    p->drawLine(tp0, tp1);
+                }
+            }
+
+            // Grounded shadow on the z=0 playfield deck.
+            p->setBrush(QColor(0, 0, 0, b.onRamp ? 88 : 145));
+            p->setPen(Qt::NoPen);
+            p->drawEllipse(shPos, b.radius * sSh * 1.06, b.radius * sSh * 0.92);
+
+            // Mirror-chrome steel sphere with top specular sky glint.
+            QRadialGradient sphere(pos.x() - rr * 0.34, pos.y() - rr * 0.36, rr * 1.45);
+            sphere.setColorAt(0.0, QColor("#FFFFFF"));
+            sphere.setColorAt(0.32, QColor("#DCE6F5"));
+            sphere.setColorAt(0.72, QColor("#536278"));
+            sphere.setColorAt(1.0, accent.darker(180));
+            p->setBrush(sphere);
+            p->setPen(QPen(QColor("#FFFFFF"), 0.8));
+            p->drawEllipse(pos, rr, rr);
+            p->restore();
+        };
+
+        // Ground-level balls first.
+        for (const auto &ball : phys.balls())
+            if (!ball.onRamp)
+                drawBall3D(ball);
+
+        // 7. 3D Extruded Conic Flippers (3 vertical extrusion slices z = 3, 7, 12!).
+        for (double fz : {3.0, 7.0, 12.0}) {
+            p->save();
+            p->setTransform(planeTransform(fz, true), true);
+            for (const auto &f : phys.flippers())
+                drawFlipper(p, f, fz < 11.0 ? accent.darker(160) : accent);
+            p->restore();
+        }
+
+        // Elevated ramp balls flying over the 3D crystal-glass chutes!
+        for (const auto &ball : phys.balls())
+            if (ball.onRamp)
+                drawBall3D(ball);
+
+        // 8. 3D electric spark particles.
+        for (const auto &sp : phys.sparks()) {
+            const double alpha = qBound(0.0, sp.life / sp.maxLife, 1.0);
+            const QPointF sPos = project3D(sp.x, sp.y, 14.0, true);
+            QColor sc = sp.accentColor ? accent : cyan;
+            sc.setAlphaF(alpha);
+            p->setBrush(sc);
+            p->setPen(Qt::NoPen);
+            p->drawEllipse(sPos, 2.5 * alpha + 0.8, 2.5 * alpha + 0.8);
+        }
+
+        // Lightning & Time Jump flashes mapped cleanly onto the 3D cabinet plane.
+        p->save();
+        p->setTransform(planeTransform(24.0, true), true);
+        drawLightningOverlay(p, accent, cyan);
+        p->restore();
+    } else {
+        // Classic 2D flat top-down rendering (when toggled with V / 2D button).
+        for (const auto &b : phys.bumpers()) {
+            const double r = b.radius + b.flash * 4.0;
+            if (b.flash > 0.02) {
+                QRadialGradient bg(b.center, r * 1.55);
+                QColor glow = b.flash > 0.15 ? QColor("#ffffff") : accent;
+                glow.setAlphaF(0.25 + 0.55 * b.flash);
+                bg.setColorAt(0.0, glow);
+                bg.setColorAt(1.0, Qt::transparent);
+                p->setBrush(bg);
+                p->setPen(Qt::NoPen);
+                p->drawEllipse(b.center, r * 1.55, r * 1.55);
+            }
+            p->setBrush(b.flash > 0.2 ? accent : QColor("#181e2c"));
+            p->setPen(QPen(b.flash > 0.2 ? QColor("#ffffff") : accent, 3.0));
+            p->drawEllipse(b.center, r, r);
+            p->setBrush(QColor("#0d111a"));
+            p->setPen(QPen(cyan, 1.5));
+            p->drawEllipse(b.center, r * 0.52, r * 0.52);
+            p->setPen(QPen(b.flash > 0.15 ? QColor("#ffffff") : accent, 2.0, Qt::SolidLine, Qt::RoundCap));
+            p->drawLine(QPointF(b.center.x() + 2, b.center.y() - 7), QPointF(b.center.x() - 3, b.center.y() + 1));
+            p->drawLine(QPointF(b.center.x() - 3, b.center.y() + 1), QPointF(b.center.x() + 3, b.center.y() + 1));
+            p->drawLine(QPointF(b.center.x() + 3, b.center.y() + 1), QPointF(b.center.x() - 2, b.center.y() + 7));
+        }
+        for (const auto &d : phys.dropTargets()) {
+            QColor col = d.dropped ? QColor("#2a3242") : (d.flash > 0.1 ? QColor("#ffffff") : accent);
+            p->setPen(QPen(col, d.dropped ? 3.0 : 7.0, Qt::SolidLine, Qt::RoundCap));
+            p->drawLine(d.a, d.b);
+        }
+        for (const auto &s : phys.standupTargets()) {
+            const QColor col = s.isUpperSector
+                                   ? (s.flash > 0.1 ? QColor("#ffffff") : (s.lit ? accent : cyan))
+                                   : (s.flash > 0.1 ? QColor("#ffffff") : (m_backend->storyChapter() == 3 ? cyan : accent));
+            p->setPen(QPen(col, 6.5, Qt::SolidLine, Qt::RoundCap));
+            p->drawLine(s.a, s.b);
+        }
+        for (const auto &ball : phys.balls())
+            if (!ball.onRamp)
+                drawBall(p, ball, accent);
+        for (const auto &f : phys.flippers())
+            drawFlipper(p, f, accent);
+        for (const auto &ball : phys.balls())
+            if (ball.onRamp)
+                drawBall(p, ball, accent);
+        for (const auto &sp : phys.sparks()) {
+            const double alpha = qBound(0.0, sp.life / sp.maxLife, 1.0);
+            QColor sc = sp.accentColor ? accent : cyan;
+            sc.setAlphaF(alpha);
+            p->setBrush(sc);
+            p->setPen(Qt::NoPen);
+            p->drawEllipse(QPointF(sp.x, sp.y), 2.5 * alpha + 0.8, 2.5 * alpha + 0.8);
+        }
+        drawLightningOverlay(p, accent, cyan);
     }
 
-    drawLightningOverlay(p, accent, cyan);
     p->restore();
 }

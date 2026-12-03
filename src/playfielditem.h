@@ -36,7 +36,14 @@ signals:
 
 private:
     void ensureStaticCache(int pixelW, int pixelH, double scale, double offsetX, double offsetY,
-                           const QColor &accent, const QColor &cyan, const QString &era);
+                           const QColor &accent, const QColor &cyan, const QString &era, bool view3D);
+    QPointF project3D(double x, double y, double z, bool view3D) const;
+    double perspectiveScale3D(double y, double z, bool view3D) const;
+    QTransform planeTransform(double z, bool view3D) const;
+    void drawCabinet3DBackground(QPainter *p, const QColor &accent, const QColor &cyan) const;
+    void drawCabinet3DForeground(QPainter *p, const QColor &accent, const QColor &cyan) const;
+    void drawHabitrail3D(QPainter *p, const QVector<QPointF> &pts, const QColor &railTint,
+                         const QColor &glowColor, double glow) const;
     void drawBackgroundArt(QPainter *p, const QColor &accent, const QColor &cyan, const QString &era) const;
     void drawBallChannels(QPainter *p, const QColor &accent, const QColor &cyan) const;
     void drawCabinetAndApron(QPainter *p, const QColor &accent, const QColor &cyan) const;
@@ -78,4 +85,5 @@ private:
     QColor m_cacheAccent;
     int m_cacheRadius = -1;
     QString m_cacheEra;
+    bool m_cacheView3D = false;
 };

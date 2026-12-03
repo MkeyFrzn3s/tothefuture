@@ -239,6 +239,12 @@ void Backend::toggleRumble() {
     emit gamepadChanged();
 }
 
+void Backend::toggleView3D() {
+    m_view3D = !m_view3D;
+    emit viewChanged();
+    emit frameUpdated();
+}
+
 void Backend::setWindowActive(bool active) {
     if (m_windowActive == active)
         return;

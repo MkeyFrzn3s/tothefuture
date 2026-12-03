@@ -126,6 +126,12 @@ ApplicationWindow {
         enabled: !win.typingInitials
         onActivated: backend.toggleRumble()
     }
+    Shortcut {
+        sequence: "V"
+        context: Qt.ApplicationShortcut
+        enabled: !win.typingInitials
+        onActivated: backend.toggleView3D()
+    }
 
     // Right-to-left languages mirror the UI chrome; the pinball table stays physically left-to-right.
     Item {
@@ -295,18 +301,47 @@ ApplicationWindow {
                             visible: win.width >= 560
                         }
                         ColumnLayout {
-                            spacing: 6
+                            spacing: 4
                             Button {
-                                id: audioBtn
-                                text: "A"
-                                implicitWidth: 28
-                                implicitHeight: 36
+                                id: viewBtn
+                                text: backend.view3D ? "3D" : "2D"
+                                implicitWidth: 30
+                                implicitHeight: 26
                                 leftPadding: 0
                                 rightPadding: 0
                                 topPadding: 0
                                 bottomPadding: 0
                                 font.family: "monospace"
-                                font.pixelSize: 12
+                                font.pixelSize: 11
+                                font.bold: true
+                                contentItem: Text {
+                                    text: viewBtn.text
+                                    font: viewBtn.font
+                                    color: (viewBtn.hovered || backend.view3D) ? theme.accentForeground : "#dbe4f5"
+                                    horizontalAlignment: Text.AlignHCenter
+                                    verticalAlignment: Text.AlignVCenter
+                                }
+                                background: Rectangle {
+                                    radius: Math.min(4, theme.radius)
+                                    color: viewBtn.hovered ? Qt.lighter(theme.accent, 1.15) : (backend.view3D ? theme.accent : "#1a2232")
+                                    border.color: backend.view3D ? theme.accent : "#435470"
+                                    border.width: 1.2
+                                }
+                                onClicked: { backend.toggleView3D(); root.forceActiveFocus() }
+                                ToolTip.visible: hovered
+                                ToolTip.text: qsTr("Toggle 3D 6° / 2D camera (V)")
+                            }
+                            Button {
+                                id: audioBtn
+                                text: "A"
+                                implicitWidth: 30
+                                implicitHeight: 26
+                                leftPadding: 0
+                                rightPadding: 0
+                                topPadding: 0
+                                bottomPadding: 0
+                                font.family: "monospace"
+                                font.pixelSize: 11
                                 font.bold: true
                                 contentItem: Text {
                                     text: audioBtn.text
@@ -328,14 +363,14 @@ ApplicationWindow {
                             Button {
                                 id: helpBtn
                                 text: "?"
-                                implicitWidth: 28
-                                implicitHeight: 36
+                                implicitWidth: 30
+                                implicitHeight: 26
                                 leftPadding: 0
                                 rightPadding: 0
                                 topPadding: 0
                                 bottomPadding: 0
                                 font.family: "monospace"
-                                font.pixelSize: 12
+                                font.pixelSize: 11
                                 font.bold: true
                                 contentItem: Text {
                                     text: helpBtn.text
@@ -910,6 +945,7 @@ ApplicationWindow {
                             { k: "X / . / Up / L-Stick", d: qsTr("Nudge table in push direction (watch Tilt!)") },
                             { k: "P / Esc / Start", d: qsTr("Pause / Resume") },
                             { k: "F / F11", d: qsTr("Toggle Fullscreen (portrait monitor)") },
+                            { k: "V", d: qsTr("Toggle 3D 6° inclined cabinet / 2D view") },
                             { k: "M / N / R", d: qsTr("Mute Music / Mute SFX / Toggle Rumble") },
                             { k: "A", d: qsTr("Audio & Custom Tracks folder") },
                             { k: "?", d: qsTr("Show or hide shortcuts") },

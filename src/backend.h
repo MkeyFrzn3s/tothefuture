@@ -54,6 +54,7 @@ class Backend : public QObject {
     Q_PROPERTY(bool gamepadConnected READ gamepadConnected NOTIFY gamepadChanged)
     Q_PROPERTY(QString gamepadName READ gamepadName NOTIFY gamepadChanged)
     Q_PROPERTY(bool rumbleEnabled READ rumbleEnabled NOTIFY gamepadChanged)
+    Q_PROPERTY(bool view3D READ view3D NOTIFY viewChanged)
 
 public:
     explicit Backend(const QString &highScorePath = {}, const QString &customAudioDir = {}, bool enableAudio = true,
@@ -97,6 +98,7 @@ public:
     bool gamepadConnected() const { return m_gamepad.isConnected(); }
     QString gamepadName() const { return m_gamepad.deviceName(); }
     bool rumbleEnabled() const { return m_gamepad.rumbleEnabled(); }
+    bool view3D() const { return m_view3D; }
 
     // Visual state read by PlayfieldItem.
     const PinballPhysics &physics() const { return m_physics; }
@@ -134,6 +136,7 @@ public:
     Q_INVOKABLE void toggleSfxMute();
     Q_INVOKABLE void toggleMusicMute();
     Q_INVOKABLE void toggleRumble();
+    Q_INVOKABLE void toggleView3D();
     Q_INVOKABLE void setWindowActive(bool active);
     Q_INVOKABLE void reloadCustomAudio();
     Q_INVOKABLE void ensureCustomAudioFolder();
@@ -151,6 +154,7 @@ signals:
     void bannerChanged();
     void audioChanged();
     void gamepadChanged();
+    void viewChanged();
     void highScoresChanged();
     void frameUpdated();
 
@@ -242,6 +246,7 @@ private:
     bool m_padLeftActive = false;
     bool m_padRightActive = false;
     bool m_windowActive = true;
+    bool m_view3D = true;
 
     // Last-emitted HUD snapshot prevents 60 Hz redundant QML binding churn.
     long long m_lastHudScore = -1;
