@@ -5,10 +5,10 @@
 #include <cmath>
 
 namespace {
-constexpr double Gravity = 1050.0;       // Heavy solid-steel pinball pull
-constexpr double MaxBallSpeed = 1820.0;
-constexpr double FlipperUpSpeed = 27.5;  // rad/s snappy solenoid actuation
-constexpr double FlipperDownSpeed = 16.5; // rad/s return spring
+constexpr double Gravity = 760.0;        // Weighty, readable 6°-inclined heavy steel ball roll
+constexpr double MaxBallSpeed = 1560.0;
+constexpr double FlipperUpSpeed = 25.0;  // rad/s snappy cushioned solenoid actuation
+constexpr double FlipperDownSpeed = 15.5; // rad/s return spring
 constexpr int SubSteps = 8;
 constexpr double Pi = 3.14159265358979323846;
 
@@ -140,11 +140,11 @@ void PinballPhysics::buildGeometry() {
         {2, "X", {309.0, 130.0}, 17.0, false, 0.0, 0.0},
     };
 
-    // Three 1.21 GW Tesla Coil pop bumpers in the upper Time Sector (heavy weighty kick).
+    // Three 1.21 GW Tesla Coil pop bumpers in the upper Time Sector (weighty solenoid kick).
     m_bumpers = {
-        {0, {278.0, 228.0}, 26.0, 540.0, 0.0},
-        {1, {214.0, 298.0}, 26.0, 540.0, 0.0},
-        {2, {334.0, 296.0}, 26.0, 540.0, 0.0},
+        {0, {278.0, 228.0}, 26.0, 455.0, 0.0},
+        {1, {214.0, 298.0}, 26.0, 455.0, 0.0},
+        {2, {334.0, 296.0}, 26.0, 455.0, 0.0},
     };
 
     // Clock Tower saucer deflector roof (covers top -158..-32 deg so balls
@@ -263,8 +263,8 @@ void PinballPhysics::buildGeometry() {
     left.id = 0;
     left.pivot = {144.0, 882.0};
     left.length = 80.0;
-    left.baseRadius = 13.0;
-    left.tipRadius = 4.8;
+    left.baseRadius = 13.8;
+    left.tipRadius = 5.6;
     left.restAngle = degToRad(29.5);
     left.activeAngle = degToRad(-30.0);
     left.angle = left.restAngle;
@@ -273,8 +273,8 @@ void PinballPhysics::buildGeometry() {
     right.id = 1;
     right.pivot = {360.0, 882.0};
     right.length = 80.0;
-    right.baseRadius = 13.0;
-    right.tipRadius = 4.8;
+    right.baseRadius = 13.8;
+    right.tipRadius = 5.6;
     right.restAngle = degToRad(150.5);
     right.activeAngle = degToRad(210.0);
     right.angle = right.restAngle;
@@ -283,8 +283,8 @@ void PinballPhysics::buildGeometry() {
     upper.id = 2;
     upper.pivot = {452.0, 466.0};
     upper.length = 66.0;
-    upper.baseRadius = 11.5;
-    upper.tipRadius = 4.5;
+    upper.baseRadius = 12.2;
+    upper.tipRadius = 5.2;
     upper.restAngle = degToRad(150.0);
     upper.activeAngle = degToRad(204.0);
     upper.angle = upper.restAngle;
@@ -456,11 +456,10 @@ bool PinballPhysics::releasePlunger(double strength) {
 
     // Begin physical upward spring return of the plunger striker head; a ball
     // is launched ONLY if it physically contacts the rising striker tip!
-    // Tuned for Gravity=1050 so medium-to-strong pulls drop naturally across
-    // the F-L-X Skill Shot lanes and Tesla Bumpers instead of always flying
-    // all the way over to the Clock Tower.
+    // Tuned for weighty Gravity=760 so medium-to-strong pulls drop naturally across
+    // the F-L-X Skill Shot lanes and Tesla Bumpers.
     m_plungerLaunchPower = power;
-    m_plungerVel = -(1160.0 + power * 420.0);
+    m_plungerVel = -(990.0 + power * 390.0);
     m_plungerSnapping = true;
     return true;
 }
@@ -580,12 +579,12 @@ void PinballPhysics::resolveWallCollision(PinballBall &ball, const WallSegment &
     const double vn = ball.vx * nx + ball.vy * ny;
     if (vn < 0.0) {
         const double impactSpeed = -vn;
-        if (wall.isSlingshot && impactSpeed > 110.0) {
+        if (wall.isSlingshot && impactSpeed > 105.0) {
             // Weighted slingshot solenoid kicks crisply UP-and-across rather than
             // blasting horizontally straight into the opposite side outlane!
-            const double kick = std::max(430.0, impactSpeed * 1.12);
-            ball.vx += nx * (impactSpeed * 0.72 + kick * 0.78);
-            ball.vy += ny * (impactSpeed * 0.85 + kick * 0.85) - 145.0;
+            const double kick = std::max(365.0, impactSpeed * 1.05);
+            ball.vx += nx * (impactSpeed * 0.68 + kick * 0.74);
+            ball.vy += ny * (impactSpeed * 0.80 + kick * 0.82) - 125.0;
             if (wall.slingshotId >= 0 && wall.slingshotId < 2)
                 m_slingFlash[wall.slingshotId] = 1.0;
             emitSparks(cx, cy, 10, 240.0, true);
@@ -666,25 +665,34 @@ void PinballPhysics::resolveFlipperCollision(PinballBall &ball, const Flipper &f
             const double shotRad = degToRad(shotDeg);
             const double powerScale = qBound(0.42, std::abs(flipper.angularVelocity) / FlipperUpSpeed, 1.25);
             const double leverage = 0.68 + 0.56 * t;
-            const double speed = (860.0 + 490.0 * leverage) * powerScale;
+            const double speed = (740.0 + 420.0 * leverage) * powerScale;
 
-            // Blend 76% precision conic-tip aim with 24% raw reflected physics for organic feel.
-            const double rawImpulse = -1.42 * relVn;
-            const double physVx = ball.vx + rawImpulse * nx + surfVx * 0.22;
-            const double physVy = ball.vy + rawImpulse * ny + surfVy * 0.22;
+            // Blend 74% precision conic-tip aim with 26% rubber-cushioned reflected physics.
+            const double rawImpulse = -1.52 * relVn;
+            const double physVx = ball.vx + rawImpulse * nx + surfVx * 0.24;
+            const double physVy = ball.vy + rawImpulse * ny + surfVy * 0.24;
 
-            ball.vx = std::cos(shotRad) * speed * 0.76 + physVx * 0.24;
-            ball.vy = std::sin(shotRad) * speed * 0.76 + physVy * 0.24;
+            ball.vx = std::cos(shotRad) * speed * 0.74 + physVx * 0.26;
+            ball.vy = std::sin(shotRad) * speed * 0.74 + physVy * 0.26;
 
             emitSparks(cx, cy, 8, 220.0, true);
             events.append({PhysicsEventType::FlipperHit, flipper.id, cx, cy, std::hypot(ball.vx, ball.vy)});
         } else {
-            // Resting / lowering flipper: heavy steel ball settles smoothly for cradling
-            // and rolls cleanly down the conic blade toward the tip without bouncing away.
-            const double restitution = 0.18;
+            // Authentic vulcanized flipper rubber sleeve: lively cushioned rubber bounce
+            // on a resting bat (great for live-catches & nudges) plus tactile rubber grip
+            // when cradling on a raised flipper!
+            const double restitution = flipper.pressed ? 0.24 : 0.38;
             const double impulse = -(1.0 + restitution) * relVn;
             ball.vx += impulse * nx;
             ball.vy += impulse * ny;
+
+            // Rubber surface grip damps sideways slip slightly so cradling feels planted.
+            const double tx = -ny;
+            const double ty = nx;
+            const double vt = relVx * tx + relVy * ty;
+            const double grip = flipper.pressed ? 0.16 : 0.08;
+            ball.vx -= vt * grip * tx;
+            ball.vy -= vt * grip * ty;
         }
     }
 }
@@ -792,9 +800,9 @@ void PinballPhysics::stepBallPhysics(PinballBall &ball, double dt, QVector<Physi
         return;
     }
 
-    // 3. Standard gravity + light waxed-playfield drag (keeps rolling crisp & never sticky).
+    // 3. Standard gravity + realistic weighted steel-ball rolling inertia.
     ball.vy += Gravity * dt;
-    const double drag = std::pow(0.9991, dt * 60.0);
+    const double drag = std::pow(0.9978, dt * 60.0);
     ball.vx *= drag;
     ball.vy *= drag;
 
@@ -1070,16 +1078,18 @@ void PinballPhysics::stepBallPhysics(PinballBall &ball, double dt, QVector<Physi
     }
 
     // 14. Left Outlane Flux Kickback — fires cleanly diagonally up-right past the
-    // outlane divider and drop targets directly into the center playfield!
+    // outlane divider and RIGHT THROUGH the open center Flux Gate (x=194..354) into
+    // the Tesla Coil Bumpers so it NEVER rebounds off the left bulkhead back into
+    // the same left outlane!
     if (m_kickbackLit && ball.x < 52.0 && ball.y > 746.0 && ball.y < 818.0 && ball.vy > 0.0) {
         ball.x = 36.0;
-        ball.y = 748.0;
-        ball.vy = -1090.0;
-        ball.vx = 255.0;
+        ball.y = 730.0;
+        ball.vy = -885.0 + (randUnit() - 0.5) * 45.0;
+        ball.vx = 475.0 + (randUnit() - 0.5) * 40.0;
         m_kickbackLit = false;
         m_kickbackFlash = 1.0;
-        emitSparks(36.0, 760.0, 18, 360.0, true);
-        events.append({PhysicsEventType::KickbackSaved, 0, 36.0, 760.0, 1120.0});
+        emitSparks(36.0, 756.0, 18, 320.0, true);
+        events.append({PhysicsEventType::KickbackSaved, 0, 36.0, 756.0, 1005.0});
     }
 }
 

@@ -193,21 +193,27 @@ private slots:
         phys.mutableBalls().append(b);
 
         bool kicked = false;
+        bool returnedToLeftOutlane = false;
         double peakCenterX = 0.0;
         double minY = 1000.0;
-        for (int i = 0; i < 45; ++i) {
+        for (int i = 0; i < 90; ++i) {
             for (const auto &ev : phys.step(1.0 / 60.0))
                 if (ev.type == PhysicsEventType::KickbackSaved)
                     kicked = true;
             if (!phys.balls().isEmpty()) {
-                peakCenterX = std::max(peakCenterX, phys.balls().first().x);
-                minY = std::min(minY, phys.balls().first().y);
+                const auto &cur = phys.balls().first();
+                peakCenterX = std::max(peakCenterX, cur.x);
+                minY = std::min(minY, cur.y);
+                if (kicked && i > 18 && cur.x < 54.0 && cur.y > 720.0)
+                    returnedToLeftOutlane = true;
             }
         }
         QVERIFY(kicked);
-        // Must clear the outlane divider and drop targets cleanly into the center playfield!
-        QVERIFY2(peakCenterX > 110.0 && minY < 560.0,
+        // Must clear the outlane divider & Time Sector bulkhead cleanly into the center/upper playfield
+        // and NEVER bounce right back into the same left outlane!
+        QVERIFY2(peakCenterX > 200.0 && minY < 450.0,
                  qPrintable(QString("Kickback blocked: peakX=%1 minY=%2").arg(peakCenterX).arg(minY)));
+        QVERIFY2(!returnedToLeftOutlane, "Kickback bounced back into the same left outlane!");
     }
 
     void physicsConicFlipperTipAimingChangesShotAngle() {

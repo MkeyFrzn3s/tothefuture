@@ -2312,27 +2312,39 @@ void PlayfieldItem::drawFlipper(QPainter *p, const Flipper &f, const QColor &acc
     p->drawPath(body);
     p->restore();
 
-    p->setBrush(f.pressed ? accent.lighter(120) : accent);
-    p->setPen(QPen(QColor("#ffffff"), 1.3));
+    // Thick molded vulcanized rubber flipper sleeve wrapping the bat!
+    QLinearGradient rubGrad(0.0, -r0, 0.0, r0);
+    const QColor rubCol = f.pressed ? accent.lighter(125) : accent;
+    rubGrad.setColorAt(0.0, rubCol.lighter(118));
+    rubGrad.setColorAt(0.45, rubCol);
+    rubGrad.setColorAt(1.0, rubCol.darker(145));
+    p->setBrush(rubGrad);
+    p->setPen(QPen(QColor("#0a0e16"), 1.6));
     p->drawPath(body);
 
-    const double ir0 = r0 * 0.68;
-    const double ir1 = r1 * 0.55;
+    // Glossy molded rubber edge sheen along the thick outer band.
+    p->setBrush(Qt::NoBrush);
+    p->setPen(QPen(QColor(255, 255, 255, 195), 1.3));
+    p->drawPath(body);
+
+    // Sleek dark-nylon molded inner flipper bat seated inside the thick rubber band!
+    const double ir0 = r0 * 0.56;
+    const double ir1 = r1 * 0.42;
     QPainterPath core;
     core.moveTo(0.0, -ir0);
-    core.lineTo(len - 2.0, -ir1);
-    core.arcTo(QRectF(len - 2.0 - ir1, -ir1, ir1 * 2.0, ir1 * 2.0), 90.0, -180.0);
+    core.lineTo(len - 4.0, -ir1);
+    core.arcTo(QRectF(len - 4.0 - ir1, -ir1, ir1 * 2.0, ir1 * 2.0), 90.0, -180.0);
     core.lineTo(0.0, ir0);
     core.arcTo(QRectF(-ir0, -ir0, ir0 * 2.0, ir0 * 2.0), -90.0, -180.0);
     core.closeSubpath();
 
     p->setBrush(QColor("#141925"));
-    p->setPen(Qt::NoPen);
+    p->setPen(QPen(QColor("#2c374c"), 1.0));
     p->drawPath(core);
 
     p->setBrush(QColor("#dce6f5"));
     p->setPen(QPen(QColor("#0a0c12"), 1.2));
-    p->drawEllipse(QPointF(0.0, 0.0), 5.5, 5.5);
+    p->drawEllipse(QPointF(0.0, 0.0), 5.2, 5.2);
     p->restore();
 }
 
