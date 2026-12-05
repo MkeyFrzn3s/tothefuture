@@ -1794,6 +1794,95 @@ void PlayfieldItem::drawHabitrail3D(QPainter *p, const QVector<QPointF> &rawPts,
     p->restore();
 }
 
+void PlayfieldItem::drawRampFireTracks(QPainter *p, const QVector<QPointF> &rawPts, double maxU, double intensity,
+                                       bool view3D) const {
+    if (rawPts.size() < 2 || intensity <= 0.02 || maxU <= 0.02)
+        return;
+
+    // Iconic Back-to-the-Future twin blazing fire tire tracks burning right down
+    // the elevated crystal-glass ramp chute behind the ball (and lingering as flames!).
+    const auto pts = smoothSpline(rawPts, 8);
+    const int n = pts.size();
+    const int endIdx = qBound(2, static_cast<int>(std::ceil(qBound(0.0, maxU, 1.0) * (n - 1))), n - 1);
+    const double trackHalfSep = 4.6;
+    const double pulse = m_backend ? m_backend->fluxPulse() : 0.0;
+
+    QPainterPath leftTrack, rightTrack;
+    QVector<QPointF> lPts, rPts;
+    lPts.reserve(endIdx + 1);
+    rPts.reserve(endIdx + 1);
+
+    for (int i = 0; i <= endIdx; ++i) {
+        const double u = static_cast<double>(i) / std::max(1, n - 1);
+        const double elev = std::sin(u * M_PI);
+        const double z = 34.0 * elev + 3.0;
+
+        const QPointF prev = pts[std::max(0, i - 1)];
+        const QPointF next = pts[std::min(n - 1, i + 1)];
+        double tx = next.x() - prev.x();
+        double ty = next.y() - prev.y();
+        const double len = std::hypot(tx, ty);
+        if (len > 1e-5) {
+            tx /= len;
+            ty /= len;
+        }
+        const double nx = -ty;
+        const double ny = tx;
+
+        const double jitter = std::sin(pulse * 12.0 + i * 1.15) * 0.65;
+        const QPointF lp = project3D(pts[i].x() + nx * (trackHalfSep + jitter),
+                                     pts[i].y() + ny * (trackHalfSep + jitter), z, view3D);
+        const QPointF rp = project3D(pts[i].x() - nx * (trackHalfSep - jitter),
+                                     pts[i].y() - ny * (trackHalfSep - jitter), z, view3D);
+        lPts.append(lp);
+        rPts.append(rp);
+        if (i == 0) {
+            leftTrack.moveTo(lp);
+            rightTrack.moveTo(rp);
+        } else {
+            leftTrack.lineTo(lp);
+            rightTrack.lineTo(rp);
+        }
+    }
+
+    p->save();
+    p->setBrush(Qt::NoBrush);
+
+    // 1. Wide red-orange flame heat bloom across both tracks.
+    QColor bloom(255, 58, 0, static_cast<int>(105 * intensity));
+    p->setPen(QPen(bloom, 7.2, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    p->drawPath(leftTrack);
+    p->drawPath(rightTrack);
+
+    // 2. Twin molten orange fire ribbons.
+    QColor flame(255, 132, 0, static_cast<int>(225 * intensity));
+    p->setPen(QPen(flame, 3.4, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    p->drawPath(leftTrack);
+    p->drawPath(rightTrack);
+
+    // 3. White-hot incandescent yellow cores.
+    QColor core(255, 244, 168, static_cast<int>(240 * intensity));
+    p->setPen(QPen(core, 1.35, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    p->drawPath(leftTrack);
+    p->drawPath(rightTrack);
+
+    // 4. Flickering upward flame tongues along the burning twin tracks!
+    for (int i = 2; i < endIdx; i += 4) {
+        const double flick = 0.5 + 0.5 * std::sin(pulse * 16.0 + i * 2.1);
+        const double h = (4.5 + 6.5 * flick) * intensity;
+        for (const QPointF &base : {lPts[i], rPts[i]}) {
+            const double sway = std::cos(pulse * 14.0 + i * 1.7) * 2.2;
+            const QPointF tip(base.x() + sway, base.y() - h);
+            p->setPen(QPen(QColor(255, 110, 0, static_cast<int>(185 * intensity)), 2.8, Qt::SolidLine, Qt::RoundCap));
+            p->drawLine(base, tip);
+            p->setPen(QPen(QColor(255, 240, 150, static_cast<int>(215 * intensity)), 1.1, Qt::SolidLine, Qt::RoundCap));
+            p->drawLine(base, QPointF(base.x() + sway * 0.55, base.y() - h * 0.58));
+        }
+    }
+
+    p->restore();
+}
+
 void PlayfieldItem::ensureStaticCache(int pixelW, int pixelH, double scale, double offsetX, double offsetY,
                                       const QColor &accent, const QColor &cyan, const QString &era, bool view3D) {
     const QSize targetSize(pixelW, pixelH);
@@ -3017,16 +3106,38 @@ void PlayfieldItem::paint(QPainter *p) {
             const double rr = b.radius * sBall;
 
             p->save();
-            // Glowing motion trail in 3D space.
+            // Glowing motion trail in 3D space (flares into iconic twin fire tire tracks at 88 MPH!).
             if (b.trail.size() >= 2) {
+                const bool fire88 = !b.onRamp && m_backend->speedMph() >= 84;
                 for (int i = 1; i < b.trail.size(); ++i) {
-                    const double alpha = (1.0 - static_cast<double>(i) / b.trail.size()) * (b.onRamp ? 0.58 : 0.30);
-                    QColor tc = b.onRamp ? accent : QColor("#7CE8FF");
-                    tc.setAlphaF(alpha);
-                    const QPointF tp0 = project3D(b.trail[i - 1].x(), b.trail[i - 1].y(), ballZ, true);
-                    const QPointF tp1 = project3D(b.trail[i].x(), b.trail[i].y(), ballZ, true);
-                    p->setPen(QPen(tc, rr * (1.15 - 0.75 * i / b.trail.size()), Qt::SolidLine, Qt::RoundCap));
-                    p->drawLine(tp0, tp1);
+                    const double frac = 1.0 - static_cast<double>(i) / b.trail.size();
+                    const QPointF p0 = b.trail[i - 1];
+                    const QPointF p1 = b.trail[i];
+                    if (fire88) {
+                        double tx = p0.x() - p1.x();
+                        double ty = p0.y() - p1.y();
+                        const double len = std::hypot(tx, ty);
+                        const double nx = len > 1e-4 ? (-ty / len) * 4.2 : 4.2;
+                        const double ny = len > 1e-4 ? (tx / len) * 4.2 : 0.0;
+                        for (double side : {-1.0, 1.0}) {
+                            const QPointF a = project3D(p0.x() + nx * side, p0.y() + ny * side, ballZ * 0.4, true);
+                            const QPointF c = project3D(p1.x() + nx * side, p1.y() + ny * side, ballZ * 0.4, true);
+                            p->setPen(QPen(QColor(255, 90, 0, static_cast<int>(195 * frac)), 3.2 * frac + 0.8,
+                                           Qt::SolidLine, Qt::RoundCap));
+                            p->drawLine(a, c);
+                            p->setPen(QPen(QColor(255, 240, 145, static_cast<int>(215 * frac)), 1.2 * frac + 0.4,
+                                           Qt::SolidLine, Qt::RoundCap));
+                            p->drawLine(a, c);
+                        }
+                    } else {
+                        const double alpha = frac * (b.onRamp ? 0.52 : 0.30);
+                        QColor tc = b.onRamp ? QColor("#FF8C00") : QColor("#7CE8FF");
+                        tc.setAlphaF(alpha);
+                        const QPointF tp0 = project3D(p0.x(), p0.y(), ballZ, true);
+                        const QPointF tp1 = project3D(p1.x(), p1.y(), ballZ, true);
+                        p->setPen(QPen(tc, rr * (1.15 - 0.75 * i / b.trail.size()), Qt::SolidLine, Qt::RoundCap));
+                        p->drawLine(tp0, tp1);
+                    }
                 }
             }
 
@@ -3101,6 +3212,30 @@ void PlayfieldItem::paint(QPainter *p) {
         if (phys.portalRampGlow() > 0.08) {
             const QColor portalCol = m_backend->timeEra() == "1955" ? QColor("#FF9500") : cyan;
             drawHabitrail3D(p, phys.portalRampPath(), portalCol.lighter(120), portalCol, phys.portalRampGlow());
+        }
+
+        // Iconic Twin Fire Tire Tracks roaring along the elevated 3D glass ramps!
+        {
+            double cyberFireU = 0.0, portalFireU = 0.0;
+            bool ballOnCyber = false, ballOnPortal = false;
+            for (const auto &ball : phys.balls()) {
+                if (ball.onRamp && ball.rampId == 0) {
+                    ballOnCyber = true;
+                    cyberFireU = std::max(cyberFireU, ball.rampProgress);
+                } else if (ball.onRamp && ball.rampId == 1) {
+                    ballOnPortal = true;
+                    portalFireU = std::max(portalFireU, ball.rampProgress);
+                }
+            }
+            if (ballOnCyber)
+                drawRampFireTracks(p, phys.rampPath(), cyberFireU, 1.0, true);
+            else if (phys.rampGlow() > 0.05)
+                drawRampFireTracks(p, phys.rampPath(), 1.0, phys.rampGlow(), true);
+
+            if (ballOnPortal)
+                drawRampFireTracks(p, phys.portalRampPath(), portalFireU, 1.0, true);
+            else if (phys.portalRampGlow() > 0.05)
+                drawRampFireTracks(p, phys.portalRampPath(), 1.0, phys.portalRampGlow(), true);
         }
 
         // Elevated ramp balls flying INSIDE/OVER the 3D crystal-glass chutes!
@@ -3181,6 +3316,28 @@ void PlayfieldItem::paint(QPainter *p) {
         if (phys.portalRampGlow() > 0.08) {
             const QColor portalCol = m_backend->timeEra() == "1955" ? QColor("#FF9500") : cyan;
             drawHabitrail(p, phys.portalRampPath(), portalCol.lighter(120), portalCol, phys.portalRampGlow());
+        }
+        {
+            double cyberFireU = 0.0, portalFireU = 0.0;
+            bool ballOnCyber = false, ballOnPortal = false;
+            for (const auto &ball : phys.balls()) {
+                if (ball.onRamp && ball.rampId == 0) {
+                    ballOnCyber = true;
+                    cyberFireU = std::max(cyberFireU, ball.rampProgress);
+                } else if (ball.onRamp && ball.rampId == 1) {
+                    ballOnPortal = true;
+                    portalFireU = std::max(portalFireU, ball.rampProgress);
+                }
+            }
+            if (ballOnCyber)
+                drawRampFireTracks(p, phys.rampPath(), cyberFireU, 1.0, false);
+            else if (phys.rampGlow() > 0.05)
+                drawRampFireTracks(p, phys.rampPath(), 1.0, phys.rampGlow(), false);
+
+            if (ballOnPortal)
+                drawRampFireTracks(p, phys.portalRampPath(), portalFireU, 1.0, false);
+            else if (phys.portalRampGlow() > 0.05)
+                drawRampFireTracks(p, phys.portalRampPath(), 1.0, phys.portalRampGlow(), false);
         }
         for (const auto &ball : phys.balls())
             if (ball.onRamp)

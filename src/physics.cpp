@@ -961,6 +961,11 @@ void PinballPhysics::stepBallPhysics(PinballBall &ball, double dt, QVector<Physi
         ball.x = p.x();
         ball.y = p.y();
 
+        if (ball.rampId == 0)
+            m_rampGlow = 1.0;
+        else
+            m_portalRampGlow = 1.0;
+
         // Trigger 3 rapid Era Energy Nodes as the ball loops through the Time-Warp Vortex!
         if (ball.rampId == 1) {
             const int nodeStage = ball.rampProgress >= 0.68 ? 3 : (ball.rampProgress >= 0.48 ? 2 : (ball.rampProgress >= 0.28 ? 1 : 0));
@@ -1561,8 +1566,8 @@ QVector<PhysicsEvent> PinballPhysics::step(double dt) {
     m_centerPostFlash = std::max(0.0, m_centerPostFlash - flashDecay);
     m_inlaneFlash[0] = std::max(0.0, m_inlaneFlash[0] - clampedDt * 2.4);
     m_inlaneFlash[1] = std::max(0.0, m_inlaneFlash[1] - clampedDt * 2.4);
-    m_rampGlow = std::max(0.0, m_rampGlow - clampedDt * 1.4);
-    m_portalRampGlow = std::max(0.0, m_portalRampGlow - clampedDt * 1.3);
+    m_rampGlow = std::max(0.0, m_rampGlow - clampedDt * 0.85);
+    m_portalRampGlow = std::max(0.0, m_portalRampGlow - clampedDt * 0.85);
     m_portalCooldown = std::max(0.0, m_portalCooldown - clampedDt);
     m_orbitCooldown = std::max(0.0, m_orbitCooldown - clampedDt);
     m_rightOrbitCooldown = std::max(0.0, m_rightOrbitCooldown - clampedDt);

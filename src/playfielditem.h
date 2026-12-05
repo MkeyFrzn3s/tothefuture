@@ -44,6 +44,8 @@ private:
     void drawCabinet3DForeground(QPainter *p, const QColor &accent, const QColor &cyan) const;
     void drawHabitrail3D(QPainter *p, const QVector<QPointF> &pts, const QColor &railTint,
                          const QColor &glowColor, double glow) const;
+    void drawRampFireTracks(QPainter *p, const QVector<QPointF> &pts, double maxU, double intensity,
+                            bool view3D) const;
     void drawBackgroundArt(QPainter *p, const QColor &accent, const QColor &cyan, const QString &era) const;
     void drawBallChannels(QPainter *p, const QColor &accent, const QColor &cyan) const;
     void drawCabinetAndApron(QPainter *p, const QColor &accent, const QColor &cyan) const;

@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
   <title>To the Future</title>
-  <desc>A vertical pinball playfield seen from the front in Omarchy Tokyo Night colors: dark cabinet with hard drop shadow, curved top arch, three glowing pop bumpers, a gleaming chrome steel pinball trailing energy, and a pair of tapered lilac flippers.</desc>
+  <desc>A vertical pinball playfield seen from the front in Omarchy Tokyo Night colors: dark cabinet with hard drop shadow, curved top arch, three glowing pop bumpers, a gleaming chrome steel pinball blasting upward leaving iconic twin blazing fire tire tracks, and a pair of tapered lilac flippers.</desc>
   <defs>
     <linearGradient id="cabinet" x1="0" y1="0" x2="0" y2="1">
       <stop offset="0" stop-color="#202333"/>
@@ -18,10 +18,15 @@
       <stop offset="0" stop-color="#c4a7ff"/>
       <stop offset="1" stop-color="#9d7cd8"/>
     </linearGradient>
-    <linearGradient id="trail" x1="0" y1="1" x2="1" y2="0">
-      <stop offset="0" stop-color="#7dcfff" stop-opacity="0"/>
-      <stop offset="0.55" stop-color="#7dcfff" stop-opacity="0.65"/>
-      <stop offset="1" stop-color="#e0af68" stop-opacity="0.95"/>
+    <linearGradient id="fireOuter" x1="0" y1="1" x2="1" y2="0">
+      <stop offset="0" stop-color="#ff3b00" stop-opacity="0.15"/>
+      <stop offset="0.35" stop-color="#ff4d00" stop-opacity="0.95"/>
+      <stop offset="1" stop-color="#ff9e3b" stop-opacity="1"/>
+    </linearGradient>
+    <linearGradient id="fireCore" x1="0" y1="1" x2="1" y2="0">
+      <stop offset="0" stop-color="#ff9e3b" stop-opacity="0.1"/>
+      <stop offset="0.4" stop-color="#ffd166" stop-opacity="0.95"/>
+      <stop offset="1" stop-color="#fff7c2" stop-opacity="1"/>
     </linearGradient>
     <radialGradient id="ball" cx="35%" cy="30%" r="68%">
       <stop offset="0" stop-color="#ffffff"/>
@@ -41,34 +46,44 @@
   <path d="M116 286 V356 L154 388" fill="none" stroke="#414868" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/>
   <path d="M396 286 V356 L358 388" fill="none" stroke="#414868" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/>
 
-  <!-- Subtle Flux Y-Core emblem recessed on the playfield deck. -->
-  <path d="M226 244 L256 276 L286 244 M256 276 L256 322" fill="none" stroke="#2f354d" stroke-width="12" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M226 244 L256 276 L286 244 M256 276 L256 322" fill="none" stroke="#e0af68" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" opacity="0.45"/>
-
   <!-- Top Center Pop Bumper (warm Flux gold ring). -->
-  <circle cx="256" cy="141" r="36" fill="#0e0f17"/>
-  <circle cx="256" cy="134" r="36" fill="url(#goldGlow)"/>
-  <circle cx="256" cy="134" r="22" fill="#1a1b26"/>
-  <circle cx="256" cy="134" r="10" fill="#7dcfff"/>
+  <circle cx="256" cy="141" r="35" fill="#0e0f17"/>
+  <circle cx="256" cy="134" r="35" fill="url(#goldGlow)"/>
+  <circle cx="256" cy="134" r="21" fill="#1a1b26"/>
+  <circle cx="256" cy="134" r="9.5" fill="#7dcfff"/>
 
   <!-- Left & Right Lower Pop Bumpers (Omarchy cyan-blue rings). -->
-  <circle cx="180" cy="215" r="32" fill="#0e0f17"/>
-  <circle cx="180" cy="209" r="32" fill="url(#cyanGlow)"/>
-  <circle cx="180" cy="209" r="19" fill="#1a1b26"/>
-  <circle cx="180" cy="209" r="8.5" fill="#e0af68"/>
+  <circle cx="178" cy="212" r="31" fill="#0e0f17"/>
+  <circle cx="178" cy="206" r="31" fill="url(#cyanGlow)"/>
+  <circle cx="178" cy="206" r="18" fill="#1a1b26"/>
+  <circle cx="178" cy="206" r="8" fill="#e0af68"/>
 
-  <circle cx="332" cy="215" r="32" fill="#0e0f17"/>
-  <circle cx="332" cy="209" r="32" fill="url(#cyanGlow)"/>
-  <circle cx="332" cy="209" r="19" fill="#1a1b26"/>
-  <circle cx="332" cy="209" r="8.5" fill="#e0af68"/>
+  <circle cx="334" cy="212" r="31" fill="#0e0f17"/>
+  <circle cx="334" cy="206" r="31" fill="url(#cyanGlow)"/>
+  <circle cx="334" cy="206" r="18" fill="#1a1b26"/>
+  <circle cx="334" cy="206" r="8" fill="#e0af68"/>
 
-  <!-- Luminous energy arc trailing behind the soaring steel pinball. -->
-  <path d="M188 370 Q218 320 264 282" fill="none" stroke="url(#trail)" stroke-width="16" stroke-linecap="round"/>
+  <!-- Iconic Twin Blazing Fire Tire Tracks roaring behind the chrome pinball! -->
+  <!-- Warm heat bloom beneath both tracks -->
+  <path d="M174 374 Q202 320 258 272" fill="none" stroke="#ff3b00" stroke-width="20" stroke-linecap="round" opacity="0.30"/>
+  <path d="M198 388 Q228 336 280 288" fill="none" stroke="#ff3b00" stroke-width="20" stroke-linecap="round" opacity="0.30"/>
+  <!-- Outer fiery red-orange twin tracks -->
+  <path d="M174 374 Q202 320 258 272" fill="none" stroke="url(#fireOuter)" stroke-width="11" stroke-linecap="round"/>
+  <path d="M198 388 Q228 336 280 288" fill="none" stroke="url(#fireOuter)" stroke-width="11" stroke-linecap="round"/>
+  <!-- White-hot yellow molten flame cores -->
+  <path d="M177 371 Q204 320 258 272" fill="none" stroke="url(#fireCore)" stroke-width="4.4" stroke-linecap="round"/>
+  <path d="M201 385 Q230 335 280 288" fill="none" stroke="url(#fireCore)" stroke-width="4.4" stroke-linecap="round"/>
+  <!-- Stylized flame tongues licking upward off the burning tire tracks -->
+  <path d="M198 334 Q194 316 206 310 Q204 322 212 324 Z" fill="#ff7b00"/>
+  <path d="M225 304 Q223 284 236 280 Q232 292 241 296 Z" fill="#ffd166"/>
+  <path d="M245 328 Q248 310 260 307 Q254 319 262 324 Z" fill="#ff6b00"/>
 
-  <!-- Gleaming Chrome Steel Pinball. -->
-  <circle cx="268" cy="289" r="29" fill="#0e0f17" opacity="0.72"/>
-  <circle cx="268" cy="282" r="29" fill="url(#ball)"/>
-  <circle cx="257" cy="271" r="7.5" fill="#ffffff" opacity="0.92"/>
+  <!-- Gleaming Chrome Steel Pinball blasting upward from the twin fire tracks! -->
+  <circle cx="272" cy="285" r="30" fill="#0e0f17" opacity="0.72"/>
+  <circle cx="272" cy="278" r="30" fill="url(#ball)"/>
+  <circle cx="260" cy="266" r="8" fill="#ffffff" opacity="0.94"/>
+  <!-- Subtle warm flame reflection on the lower-left chrome rim -->
+  <path d="M251 293 A24 24 0 0 0 278 302" fill="none" stroke="#ff9e3b" stroke-width="3.2" stroke-linecap="round" opacity="0.85"/>
 
   <!-- Iconic Tapered Left & Right Pinball Flippers (Omarchy lilac accent with hard shadows). -->
   <!-- Left Flipper -->
