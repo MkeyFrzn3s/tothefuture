@@ -924,18 +924,18 @@ void PlayfieldItem::drawChannelEntrancesStatic(QPainter *p, const QColor &accent
         drawChromePost(p, {104.0, 424.0}, 5.8, accent);
     }
 
-    // 2. Time Portal Ramp Entrance (mouth (376,360) .. (438,344)):
+    // 2. Time Portal Ramp Entrance (mouth (392,358) .. (448,344), leaving clean Right Orbit lane beside Bumper #2!):
     const QColor portalCol = era == "1955" ? QColor("#FF9500") : cyan;
     drawRivetedFlap(
-        QPolygonF({{379.0, 355.0}, {434.0, 341.0}, {438.0, 359.0}, {385.0, 372.0}}),
-        {{393.0, 361.0}, {409.0, 357.0}, {425.0, 352.0}},
+        QPolygonF({{394.0, 354.0}, {445.0, 341.0}, {449.0, 358.0}, {400.0, 370.0}}),
+        {{407.0, 360.0}, {421.0, 356.0}, {436.0, 351.0}},
         portalCol);
 
     // Flared steel + cyan acrylic side cheek brackets flanking the Time Portal mouth!
     {
         QPainterPath portalArch;
-        portalArch.moveTo(376.0, 360.0);
-        portalArch.quadTo(405.0, 336.0, 438.0, 344.0);
+        portalArch.moveTo(392.0, 358.0);
+        portalArch.quadTo(418.0, 336.0, 448.0, 344.0);
         QColor glow = portalCol;
         glow.setAlpha(170);
         p->setBrush(Qt::NoBrush);
@@ -943,8 +943,8 @@ void PlayfieldItem::drawChannelEntrancesStatic(QPainter *p, const QColor &accent
         p->drawPath(portalArch);
         p->setPen(QPen(QColor("#eef6ff"), 2.0, Qt::SolidLine, Qt::RoundCap));
         p->drawPath(portalArch);
-        drawChromePost(p, {376.0, 360.0}, 5.6, portalCol);
-        drawChromePost(p, {438.0, 344.0}, 5.6, portalCol);
+        drawChromePost(p, {392.0, 358.0}, 5.4, portalCol);
+        drawChromePost(p, {448.0, 344.0}, 5.4, portalCol);
     }
 
     // 3. Open Left Orbit 88 MPH Channel Entry plate along the left highway (x = 18..68).
@@ -2266,14 +2266,16 @@ void PlayfieldItem::drawPortalRampDynamic(QPainter *p, const QColor &accent, con
 
     // 3 sequential glowing 1-2-3 polycarbonate chevron lenses leading cleanly up
     // to the riveted Time Portal Ramp flap + overhead WARP illuminated arch pill!
-    const QPointF pts[3] = {{386.0, 428.0}, {396.0, 401.0}, {406.0, 375.0}};
+    const QPointF pts[3] = {{398.0, 428.0}, {408.0, 401.0}, {418.0, 375.0}};
     for (int i = 0; i < 3; ++i) {
         const bool earned = (i < streak);
         const bool nextTarget = (i == streak);
         const double aLit = earned ? 1.0 : std::max(glow, nextTarget ? (0.38 + 0.58 * wave) : 0.14);
         drawArrowInsert(p, pts[i], 18.0, 9.5, earned ? accent : portalCol, aLit, QString::number(i + 1));
     }
-    drawPillInsert(p, QRectF(378.0, 326.0, 56.0, 14.0), portalCol, lit * 0.90, QStringLiteral("WARP"));
+    drawPillInsert(p, QRectF(392.0, 326.0, 56.0, 14.0), portalCol, lit * 0.90, QStringLiteral("WARP"));
+    // Subtle glowing cyan chevron marking the shootable Right Orbit Reverse-Loop lane beside WARP!
+    drawArrowInsert(p, {368.0, 338.0}, 16.0, 8.5, cyan, 0.30 + 0.50 * wave);
 }
 
 void PlayfieldItem::drawSpinner(QPainter *p, const QColor &accent, const QColor &cyan) const {
@@ -2703,14 +2705,15 @@ void PlayfieldItem::paint(QPainter *p) {
         const QColor portalCol = m_backend->timeEra() == "1955" ? QColor("#FF9500") : cyan;
         const int pStreak = m_backend->portalRampStreak();
         const double pWave = 0.5 + 0.5 * std::sin(m_backend->fluxPulse() * 2.6 + 1.1);
-        const QPointF pPts[3] = {{386.0, 428.0}, {396.0, 401.0}, {406.0, 375.0}};
+        const QPointF pPts[3] = {{398.0, 428.0}, {408.0, 401.0}, {418.0, 375.0}};
         for (int i = 0; i < 3; ++i) {
             const bool earned = (i < pStreak);
             const bool nextT = (i == pStreak);
             const double aLit = earned ? 1.0 : std::max(pGlow, nextT ? (0.38 + 0.58 * pWave) : 0.14);
             drawArrowInsert(p, pPts[i], 18.0, 9.5, earned ? accent : portalCol, aLit, QString::number(i + 1));
         }
-        drawPillInsert(p, QRectF(378.0, 326.0, 56.0, 14.0), portalCol, std::max(pGlow, pPulse) * 0.90, QStringLiteral("WARP"));
+        drawPillInsert(p, QRectF(392.0, 326.0, 56.0, 14.0), portalCol, std::max(pGlow, pPulse) * 0.90, QStringLiteral("WARP"));
+        drawArrowInsert(p, {368.0, 338.0}, 16.0, 8.5, cyan, 0.30 + 0.50 * pWave);
         const QString nextEraCode = (m_backend->timeEra() == "1985") ? QStringLiteral("55")
                                   : (m_backend->timeEra() == "1955") ? QStringLiteral("2K")
                                                                      : QStringLiteral("85");

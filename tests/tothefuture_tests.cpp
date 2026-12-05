@@ -682,6 +682,82 @@ private slots:
         }
     }
 
+    void physicsWarpRampExitFeedsBottomLeftFlipperWithoutSdtm() {
+        // Unflipped exits from the WARP Time Portal Ramp must carry off the upper-right
+        // flipper safely onto the bottom-left flipper (0 SDTM center drains!).
+        int safeLeftFlip = 0;
+        int sdtmDrains = 0;
+        for (int trial = 0; trial < 15; ++trial) {
+            PinballPhysics phys;
+            PinballBall b;
+            b.id = 1;
+            b.x = 418.0;
+            b.y = 374.0;
+            b.vx = 35.0;
+            b.vy = -560.0;
+            b.inPlungerLane = false;
+            phys.mutableBalls().append(b);
+
+            bool touchedLeftFlipper = false;
+            bool drained = false;
+            double drainX = 0.0;
+            for (int f = 0; f < 220; ++f) {
+                for (const auto &ev : phys.step(1.0 / 60.0)) {
+                    if (ev.type == PhysicsEventType::BallDrained) {
+                        drained = true;
+                        drainX = ev.x;
+                    }
+                }
+                if (!phys.balls().isEmpty()) {
+                    const auto &cur = phys.balls().first();
+                    if (!cur.onRamp && cur.y > 855.0 && cur.y < 925.0 && cur.x >= 132.0 && cur.x <= 216.0)
+                        touchedLeftFlipper = true;
+                }
+                if (drained)
+                    break;
+            }
+            if (touchedLeftFlipper)
+                safeLeftFlip++;
+            else if (drained && drainX >= 210.0 && drainX <= 295.0)
+                sdtmDrains++;
+        }
+        QCOMPARE(sdtmDrains, 0);
+        QVERIFY2(safeLeftFlip >= 13,
+                 qPrintable(QString("Expected unflipped WARP exits to feed bottom-left flipper, got %1/15").arg(safeLeftFlip)));
+    }
+
+    void physicsBottomLeftFlipperCanShootRightOrbitReverseLoop() {
+        // Sweeping mid-blade timings on the Bottom-Left Flipper must cleanly thread the
+        // Right Orbit channel between Bumper #2 and the WARP ramp and complete a CCW Full Loop!
+        bool hitRightOrbit = false;
+        bool completedCcwLoop = false;
+        for (int s = 0; s < 16; ++s) {
+            const double frac = 0.25 + 0.03 * s;
+            PinballPhysics phys;
+            const auto &f = phys.flippers()[0];
+            PinballBall b;
+            b.id = 1;
+            b.x = f.pivot.x() + std::cos(f.restAngle) * f.length * frac;
+            b.y = f.pivot.y() + std::sin(f.restAngle) * f.length * frac -
+                  (f.baseRadius + (f.tipRadius - f.baseRadius) * frac + b.radius) + 1.5;
+            b.vy = 50.0;
+            b.inPlungerLane = false;
+            phys.mutableBalls().append(b);
+            phys.setLeftFlipper(true);
+
+            for (int k = 0; k < 140; ++k) {
+                for (const auto &ev : phys.step(1.0 / 60.0)) {
+                    if (ev.type == PhysicsEventType::RightOrbitPass)
+                        hitRightOrbit = true;
+                    if (ev.type == PhysicsEventType::FullOrbitLoop && ev.elementId < 0)
+                        completedCcwLoop = true;
+                }
+            }
+        }
+        QVERIFY2(hitRightOrbit, "Bottom-Left Flipper sweep never reached Right Orbit!");
+        QVERIFY2(completedCcwLoop, "Bottom-Left Flipper Right Orbit shot never completed a Counter-Clockwise Full Top Loop!");
+    }
+
     void physicsFlipperRubberBouncesFastBallAndRollsSlowBall() {
         auto distAboveFlipper = [](const PinballBall &b, const Flipper &f) {
             const QPointF tip = f.tip();

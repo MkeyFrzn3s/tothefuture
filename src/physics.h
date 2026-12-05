@@ -262,7 +262,7 @@ private:
     QVector<QPointF> m_portalRampPath;
 
     QPointF m_saucerCenter{114.0, 246.0};
-    double m_saucerRadius = 18.0;
+    double m_saucerRadius = 20.0;
     QPointF m_scientistHoleCenter{422.0, 566.0};
     double m_scientistHoleRadius = 21.0;
     double m_scientistCooldown = 0.0;
