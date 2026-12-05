@@ -7,7 +7,7 @@
 
 namespace {
 constexpr double Gravity = 760.0;        // Weighty, readable 6°-inclined heavy steel ball roll
-constexpr double MaxBallSpeed = 1780.0;
+constexpr double MaxBallSpeed = 2050.0;
 constexpr double FlipperUpSpeed = 26.5;  // rad/s snappy cushioned solenoid actuation
 constexpr double FlipperDownSpeed = 15.5; // rad/s return spring
 constexpr int SubSteps = 8;
@@ -496,6 +496,8 @@ void PinballPhysics::setPlungerAnalog(double pull) {
     if (!m_plungerHeld && !m_plungerSnapping) {
         m_plungerPull = qBound(0.0, pull, 1.0);
         m_plungerHeadY = TableMetrics::PlungerRestY + m_plungerPull * TableMetrics::PlungerMaxPull;
+        if (m_plungerPull > 0.001)
+            m_plungerVel = 0.0; // prevent recoil spring fighting live analog stick pull at bottom
     }
 }
 
@@ -511,10 +513,10 @@ bool PinballPhysics::releasePlunger(double strength) {
 
     // Begin physical upward spring return of the plunger striker head; a ball
     // is launched ONLY if it physically contacts the rising striker tip!
-    // Strong spring impulse rips around the upper arch into the rubber skill-shot
-    // deflector pins and F-L-X lanes across varied pull strengths.
+    // Long 92px plunger stroke + high-tension spring rips powerfully up the
+    // shooter lane and around the upper arch across F, L, and X.
     m_plungerLaunchPower = power;
-    m_plungerVel = -(1140.0 + power * 580.0);
+    m_plungerVel = -(1260.0 + power * 720.0);
     m_plungerSnapping = true;
     return true;
 }
@@ -998,7 +1000,9 @@ void PinballPhysics::stepBallPhysics(PinballBall &ball, double dt, QVector<Physi
                 m_plungerVel = 180.0;
                 m_plungerSnapping = false;
             } else if (ball.vy > 0.0) {
-                ball.vy = -ball.vy * 0.22;
+                // Smoothly settle ball onto the rubber striker tip with zero bottom jitter.
+                ball.vy = (ball.vy < 55.0) ? 0.0 : -ball.vy * 0.14;
+                ball.vx *= 0.85;
             }
         }
     } else if (ball.inPlungerLane) {
@@ -1383,13 +1387,16 @@ QVector<PhysicsEvent> PinballPhysics::step(double dt) {
     if (clampedDt <= 0.0)
         return events;
 
-    // Spring plunger compression while Space is held, or damped spring recoil settle.
+    // Spring plunger compression while Space is held, or damped spring recoil settle
+    // ONLY when neither Spacebar nor analog stick is actively pulling the plunger!
     if (m_plungerHeld) {
-        m_plungerPull = std::min(1.0, m_plungerPull + clampedDt * 1.15);
+        m_plungerPull = std::min(1.0, m_plungerPull + clampedDt * 0.95);
         m_plungerHeadY = TableMetrics::PlungerRestY + m_plungerPull * TableMetrics::PlungerMaxPull;
-    } else if (!m_plungerSnapping && (std::abs(m_plungerHeadY - TableMetrics::PlungerRestY) > 0.1 || std::abs(m_plungerVel) > 1.0)) {
+        m_plungerVel = 0.0;
+    } else if (!m_plungerSnapping && m_plungerPull <= 0.001 &&
+               (std::abs(m_plungerHeadY - TableMetrics::PlungerRestY) > 0.1 || std::abs(m_plungerVel) > 1.0)) {
         const double disp = m_plungerHeadY - TableMetrics::PlungerRestY;
-        m_plungerVel += (-320.0 * disp - 18.0 * m_plungerVel) * clampedDt;
+        m_plungerVel += (-320.0 * disp - 20.0 * m_plungerVel) * clampedDt;
         m_plungerHeadY = qBound(TableMetrics::PlungerRestY - 5.0, m_plungerHeadY + m_plungerVel * clampedDt,
                                 TableMetrics::PlungerRestY + TableMetrics::PlungerMaxPull);
         if (std::abs(m_plungerHeadY - TableMetrics::PlungerRestY) < 0.15 && std::abs(m_plungerVel) < 4.0) {

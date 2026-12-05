@@ -116,6 +116,38 @@ private slots:
                  qPrintable(QString("Mid-air ball was launched prematurely! vy=%1").arg(phys.balls().first().vy)));
     }
 
+    void physicsLongPlungerDoesNotShakeAtBottomAndLaunchesStrong() {
+        PinballPhysics phys;
+        QVERIFY(TableMetrics::PlungerMaxPull >= 85.0);
+        phys.spawnBallInPlunger();
+
+        // Simulate holding gamepad right stick all the way down (100% pull) for 45 frames:
+        // plunger head and resting ball must NEVER shake or oscillate against the recoil spring!
+        const double expectedBottomY = TableMetrics::PlungerRestY + TableMetrics::PlungerMaxPull;
+        double minHeadY = 10000.0, maxHeadY = 0.0;
+        for (int i = 0; i < 45; ++i) {
+            phys.setPlungerAnalog(1.0);
+            phys.step(1.0 / 60.0);
+            if (i >= 5) {
+                minHeadY = std::min(minHeadY, phys.plungerHeadY());
+                maxHeadY = std::max(maxHeadY, phys.plungerHeadY());
+            }
+        }
+        QVERIFY2(std::abs(minHeadY - expectedBottomY) < 0.2 && std::abs(maxHeadY - expectedBottomY) < 0.2,
+                 qPrintable(QString("Plunger shook at bottom! range=[%1..%2] expected=%3")
+                                .arg(minHeadY).arg(maxHeadY).arg(expectedBottomY)));
+
+        // Releasing from full pull must launch forcefully (vy < -1700 px/s).
+        QVERIFY(phys.releasePlunger(1.0));
+        double peakUpVy = 0.0;
+        for (int i = 0; i < 10; ++i) {
+            phys.step(1.0 / 60.0);
+            if (!phys.balls().isEmpty())
+                peakUpVy = std::min(peakUpVy, phys.balls().first().vy);
+        }
+        QVERIFY2(peakUpVy < -1700.0, qPrintable(QString("Full launch not strong enough: vy=%1").arg(peakUpVy)));
+    }
+
     void physicsUpperCornersNeverTrapBalls() {
         // Test every upper-left, upper-right, gate, saucer, fin, and ramp-mouth spot:
         // each ball must escape cleanly within 2.5s (before ball-search even activates).

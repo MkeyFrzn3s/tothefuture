@@ -78,9 +78,14 @@ private:
     QImage m_bgArt;
     QImage m_slingshotArt;
 
-    // Pre-rendered static playfield layer (rebuilt only on resize/theme/era change)
-    // so 60 FPS gameplay blits at <1ms instead of re-rasterizing the full table!
+    // Pre-rendered static playfield layers (rebuilt only on resize/theme/era change)
+    // split into true physical Z-planes:
+    //   m_staticCache  = playfield deck & recessed walls (z = 0..7, BELOW all lights & balls)
+    //   m_rampsCache   = elevated translucent crystal-glass ramps (z = 0..43, ABOVE deck/lights/ground balls)
+    //   m_overlayCache = cabinet rails, front lockbar & tempered cover glass (z = 48, ABOVE everything)
     QImage m_staticCache;
+    QImage m_rampsCache;
+    QImage m_overlayCache;
     QSize m_cacheSize;
     QColor m_cacheAccent;
     int m_cacheRadius = -1;

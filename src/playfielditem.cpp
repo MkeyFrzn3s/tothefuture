@@ -1804,12 +1804,28 @@ void PlayfieldItem::ensureStaticCache(int pixelW, int pixelH, double scale, doub
 
     m_staticCache = QImage(targetSize, QImage::Format_ARGB32_Premultiplied);
     m_staticCache.fill(QColor("#090b10"));
+    m_rampsCache = QImage(targetSize, QImage::Format_ARGB32_Premultiplied);
+    m_rampsCache.fill(Qt::transparent);
+    m_overlayCache = QImage(targetSize, QImage::Format_ARGB32_Premultiplied);
+    m_overlayCache.fill(Qt::transparent);
 
     QPainter cp(&m_staticCache);
     cp.setRenderHint(QPainter::Antialiasing, true);
     cp.setRenderHint(QPainter::SmoothPixmapTransform, true);
     cp.translate(offsetX, offsetY);
     cp.scale(scale, scale);
+
+    QPainter rp(&m_rampsCache);
+    rp.setRenderHint(QPainter::Antialiasing, true);
+    rp.setRenderHint(QPainter::SmoothPixmapTransform, true);
+    rp.translate(offsetX, offsetY);
+    rp.scale(scale, scale);
+
+    QPainter op(&m_overlayCache);
+    op.setRenderHint(QPainter::Antialiasing, true);
+    op.setRenderHint(QPainter::SmoothPixmapTransform, true);
+    op.translate(offsetX, offsetY);
+    op.scale(scale, scale);
 
     if (view3D) {
         // 1. Studio floor shadow & 3D recessed backbox bulkhead behind the 6° inclined deck.
@@ -1848,20 +1864,24 @@ void PlayfieldItem::ensureStaticCache(int pixelW, int pixelH, double scale, doub
         drawStaticRailsAndPosts(&cp, accent);
         cp.restore();
 
-        // 4. True 3D elevated crystal-glass ramps rising physically in +Z above the inclined deck!
+        // 4. Elevated 3D crystal-glass ramps baked into m_rampsCache so deck LEDs (1-9-5,
+        //    orbit arrows, WARP, etc.), targets, and ground balls ALWAYS render UNDER the glass!
         if (m_backend) {
             const auto &phys = m_backend->physics();
-            drawHabitrail3D(&cp, phys.rampPath(), QColor("#b8c8df"), accent, 0.06);
+            drawHabitrail3D(&rp, phys.rampPath(), QColor("#b8c8df"), accent, 0.06);
             const QColor portalCol = era == "1955" ? QColor("#FF9500") : cyan;
-            drawHabitrail3D(&cp, phys.portalRampPath(), portalCol.lighter(115), portalCol, 0.10);
+            drawHabitrail3D(&rp, phys.portalRampPath(), portalCol.lighter(115), portalCol, 0.10);
         }
 
-        // 5. Recessed 3D inner sideblades, brushed chrome side rails, front Lockbar & cover glass!
-        drawCabinet3DForeground(&cp, accent, cyan);
+        // 5. Recessed 3D inner sideblades, brushed chrome side rails, front Lockbar & cover glass
+        //    baked into m_overlayCache so they always sit cleanly ABOVE the playfield, plunger & ramps!
+        drawCabinet3DForeground(&op, accent, cyan);
     } else {
         QPainterPath clipPath;
         clipPath.addRoundedRect(QRectF(0, 0, TableMetrics::Width, TableMetrics::Height), m_cornerRadius, m_cornerRadius);
         cp.setClipPath(clipPath);
+        rp.setClipPath(clipPath);
+        op.setClipPath(clipPath);
 
         drawBackgroundArt(&cp, accent, cyan, era);
         drawBallChannels(&cp, accent, cyan);
@@ -1872,16 +1892,16 @@ void PlayfieldItem::ensureStaticCache(int pixelW, int pixelH, double scale, doub
 
         if (m_backend) {
             const auto &phys = m_backend->physics();
-            drawHabitrail(&cp, phys.rampPath(), QColor("#b8c8df"), accent, 0.05);
+            drawHabitrail(&rp, phys.rampPath(), QColor("#b8c8df"), accent, 0.05);
             const QColor portalCol = era == "1955" ? QColor("#FF9500") : cyan;
-            drawHabitrail(&cp, phys.portalRampPath(), portalCol.lighter(115), portalCol, 0.08);
+            drawHabitrail(&rp, phys.portalRampPath(), portalCol.lighter(115), portalCol, 0.08);
         }
 
         QColor frameCol = accent;
         frameCol.setAlpha(135);
-        cp.setBrush(Qt::NoBrush);
-        cp.setPen(QPen(frameCol, 2.0));
-        cp.drawRoundedRect(QRectF(1.0, 1.0, TableMetrics::Width - 2.0, TableMetrics::Height - 2.0),
+        op.setBrush(Qt::NoBrush);
+        op.setPen(QPen(frameCol, 2.0));
+        op.drawRoundedRect(QRectF(1.0, 1.0, TableMetrics::Width - 2.0, TableMetrics::Height - 2.0),
                            m_cornerRadius, m_cornerRadius);
     }
 
@@ -2186,9 +2206,6 @@ void PlayfieldItem::drawRampDynamic(QPainter *p, const QColor &accent, const QCo
     const int streak = m_backend->cyberRampStreak();
     const double wave = 0.5 + 0.5 * std::sin(m_backend->fluxPulse() * 2.6);
 
-    if (glow > 0.08)
-        drawHabitrail(p, m_backend->physics().rampPath(), accent, accent, glow);
-
     // 3 sequential glowing 1-2-3 polycarbonate chevron lenses leading into
     // the riveted Cybertruck Ramp flap — positioned cleanly left of the hero portrait!
     const QPointF pts[3] = {{138.0, 360.0}, {121.0, 370.0}, {104.0, 380.0}};
@@ -2212,9 +2229,6 @@ void PlayfieldItem::drawPortalRampDynamic(QPainter *p, const QColor &accent, con
     const QColor portalCol = m_backend->timeEra() == "1955" ? QColor("#FF9500") : cyan;
     const int streak = m_backend->portalRampStreak();
     const double wave = 0.5 + 0.5 * std::sin(m_backend->fluxPulse() * 2.6 + 1.1);
-
-    if (glow > 0.08)
-        drawHabitrail(p, m_backend->physics().portalRampPath(), portalCol.lighter(120), portalCol, glow);
 
     p->save();
     const QPointF vortex(386.0, 102.0);
@@ -2656,7 +2670,7 @@ void PlayfieldItem::paint(QPainter *p) {
         const double washerY = headY + 12.0;
         const double springTop = washerY + 2.5;
         const double springBot = bushingY - 2.0;
-        const int coils = 10;
+        const int coils = 14;
 
         p->save();
         p->setBrush(QColor(0, 0, 0, 125));
@@ -2874,15 +2888,7 @@ void PlayfieldItem::paint(QPainter *p) {
             p->restore();
         }
 
-        // 5. Active 3D Elevated Glass Ramp glow when ball is zooming up a ramp!
-        if (phys.rampGlow() > 0.08)
-            drawHabitrail3D(p, phys.rampPath(), accent, accent, phys.rampGlow());
-        if (phys.portalRampGlow() > 0.08) {
-            const QColor portalCol = m_backend->timeEra() == "1955" ? QColor("#FF9500") : cyan;
-            drawHabitrail3D(p, phys.portalRampPath(), portalCol.lighter(120), portalCol, phys.portalRampGlow());
-        }
-
-        // 6. Helper: true 3D perspective-scaled Chrome Steel Pinball!
+        // 5. Helper: true 3D perspective-scaled Chrome Steel Pinball!
         auto drawBall3D = [&](const PinballBall &b) {
             const double rampZ = b.onRamp ? (34.0 * std::sin(qBound(0.0, b.rampProgress, 1.0) * M_PI) + 4.0) : 0.0;
             const double ballZ = b.radius + rampZ;
@@ -2923,12 +2929,12 @@ void PlayfieldItem::paint(QPainter *p) {
             p->restore();
         };
 
-        // Ground-level balls first.
+        // Ground-level balls (roll cleanly UNDER the elevated glass ramps!).
         for (const auto &ball : phys.balls())
             if (!ball.onRamp)
                 drawBall3D(ball);
 
-        // 7. 3D Extruded Conic Flippers (3 vertical extrusion slices z = 3, 7, 12!).
+        // 6. 3D Extruded Conic Flippers (3 vertical extrusion slices z = 3, 7, 12!).
         for (double fz : {3.0, 7.0, 12.0}) {
             p->save();
             p->setTransform(planeTransform(fz, true), true);
@@ -2937,12 +2943,7 @@ void PlayfieldItem::paint(QPainter *p) {
             p->restore();
         }
 
-        // Elevated ramp balls flying over the 3D crystal-glass chutes!
-        for (const auto &ball : phys.balls())
-            if (ball.onRamp)
-                drawBall3D(ball);
-
-        // 8. 3D electric spark particles.
+        // 7. Ground-level 3D electric spark particles.
         for (const auto &sp : phys.sparks()) {
             const double alpha = qBound(0.0, sp.life / sp.maxLife, 1.0);
             const QPointF sPos = project3D(sp.x, sp.y, 14.0, true);
@@ -2953,13 +2954,38 @@ void PlayfieldItem::paint(QPainter *p) {
             p->drawEllipse(sPos, 2.5 * alpha + 0.8, 2.5 * alpha + 0.8);
         }
 
+        // --- LAYER C: Elevated 3D Crystal-Glass Ramps (ABOVE deck LEDs, targets & ground balls!) ---
+        p->save();
+        p->resetTransform();
+        p->drawImage(QPointF(shakePxX, shakePxY), m_rampsCache);
+        p->restore();
+
+        if (phys.rampGlow() > 0.08)
+            drawHabitrail3D(p, phys.rampPath(), accent, accent, phys.rampGlow());
+        if (phys.portalRampGlow() > 0.08) {
+            const QColor portalCol = m_backend->timeEra() == "1955" ? QColor("#FF9500") : cyan;
+            drawHabitrail3D(p, phys.portalRampPath(), portalCol.lighter(120), portalCol, phys.portalRampGlow());
+        }
+
+        // Elevated ramp balls flying INSIDE/OVER the 3D crystal-glass chutes!
+        for (const auto &ball : phys.balls())
+            if (ball.onRamp)
+                drawBall3D(ball);
+
         // Lightning & Time Jump flashes mapped cleanly onto the 3D cabinet plane.
         p->save();
         p->setTransform(planeTransform(24.0, true), true);
         drawLightningOverlay(p, accent, cyan);
         p->restore();
+
+        // --- LAYER D: 3D Cabinet Foreground Rails, Front Lockbar & Tempered Cover Glass (TOP!) ---
+        p->save();
+        p->resetTransform();
+        p->drawImage(QPointF(shakePxX, shakePxY), m_overlayCache);
+        p->restore();
     } else {
-        // Classic 2D flat top-down rendering (when toggled with V / 2D button).
+        // Classic 2D flat top-down rendering (when toggled with V / 2D button):
+        // same true Z-order (deck LEDs -> targets/bumpers/ground balls -> elevated ramps -> ramp balls -> frame)!
         for (const auto &b : phys.bumpers()) {
             const double r = b.radius + b.flash * 4.0;
             if (b.flash > 0.02) {
@@ -3000,9 +3026,6 @@ void PlayfieldItem::paint(QPainter *p) {
                 drawBall(p, ball, accent);
         for (const auto &f : phys.flippers())
             drawFlipper(p, f, accent);
-        for (const auto &ball : phys.balls())
-            if (ball.onRamp)
-                drawBall(p, ball, accent);
         for (const auto &sp : phys.sparks()) {
             const double alpha = qBound(0.0, sp.life / sp.maxLife, 1.0);
             QColor sc = sp.accentColor ? accent : cyan;
@@ -3011,7 +3034,27 @@ void PlayfieldItem::paint(QPainter *p) {
             p->setPen(Qt::NoPen);
             p->drawEllipse(QPointF(sp.x, sp.y), 2.5 * alpha + 0.8, 2.5 * alpha + 0.8);
         }
+
+        // Elevated glass ramps ABOVE deck LEDs, targets & ground balls in 2D mode too!
+        p->save();
+        p->resetTransform();
+        p->drawImage(QPointF(shakePxX, shakePxY), m_rampsCache);
+        p->restore();
+        if (phys.rampGlow() > 0.08)
+            drawHabitrail(p, phys.rampPath(), accent, accent, phys.rampGlow());
+        if (phys.portalRampGlow() > 0.08) {
+            const QColor portalCol = m_backend->timeEra() == "1955" ? QColor("#FF9500") : cyan;
+            drawHabitrail(p, phys.portalRampPath(), portalCol.lighter(120), portalCol, phys.portalRampGlow());
+        }
+        for (const auto &ball : phys.balls())
+            if (ball.onRamp)
+                drawBall(p, ball, accent);
+
         drawLightningOverlay(p, accent, cyan);
+        p->save();
+        p->resetTransform();
+        p->drawImage(QPointF(shakePxX, shakePxY), m_overlayCache);
+        p->restore();
     }
 
     p->restore();
