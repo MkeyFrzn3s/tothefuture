@@ -11,8 +11,8 @@ struct TableMetrics {
     static constexpr double BallRadius = 11.5;
     static constexpr double PlungerDividerX = 486.0;
     static constexpr double PlungerCenterX = 505.0;
-    static constexpr double PlungerRestY = 876.0;
-    static constexpr double PlungerMaxPull = 92.0;
+    static constexpr double PlungerRestY = 906.0;
+    static constexpr double PlungerMaxPull = 68.0;
     static constexpr double DrainY = 982.0;
 };
 

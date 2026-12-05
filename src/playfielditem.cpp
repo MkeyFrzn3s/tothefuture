@@ -2467,7 +2467,11 @@ void PlayfieldItem::paint(QPainter *p) {
         offsetY = (h - TableMetrics::Height * scale) * 0.5;
     }
 
-    // 1. Blit pre-rendered static 3D/2D cabinet cache at exact 1:1 pixel ratio (<0.5ms!).
+    // Preserve Qt's initial HiDPI / devicePixelRatio transform so cached layer blits
+    // align pixel-for-pixel on scaled Wayland displays (never call resetTransform()!).
+    const QTransform baseTransform = p->transform();
+
+    // 1. Blit pre-rendered static 3D/2D cabinet cache at exact 1:1 logical ratio (<0.5ms!).
     ensureStaticCache(w, h, scale, offsetX, offsetY, accent, cyan, era, view3D);
 
     const double shakePxX = m_backend ? m_backend->physics().shakeX() * scale : 0.0;
@@ -2670,7 +2674,7 @@ void PlayfieldItem::paint(QPainter *p) {
         const double washerY = headY + 12.0;
         const double springTop = washerY + 2.5;
         const double springBot = bushingY - 2.0;
-        const int coils = 14;
+        const int coils = 11;
 
         p->save();
         p->setBrush(QColor(0, 0, 0, 125));
@@ -2956,7 +2960,7 @@ void PlayfieldItem::paint(QPainter *p) {
 
         // --- LAYER C: Elevated 3D Crystal-Glass Ramps (ABOVE deck LEDs, targets & ground balls!) ---
         p->save();
-        p->resetTransform();
+        p->setTransform(baseTransform);
         p->drawImage(QPointF(shakePxX, shakePxY), m_rampsCache);
         p->restore();
 
@@ -2980,7 +2984,7 @@ void PlayfieldItem::paint(QPainter *p) {
 
         // --- LAYER D: 3D Cabinet Foreground Rails, Front Lockbar & Tempered Cover Glass (TOP!) ---
         p->save();
-        p->resetTransform();
+        p->setTransform(baseTransform);
         p->drawImage(QPointF(shakePxX, shakePxY), m_overlayCache);
         p->restore();
     } else {
@@ -3037,7 +3041,7 @@ void PlayfieldItem::paint(QPainter *p) {
 
         // Elevated glass ramps ABOVE deck LEDs, targets & ground balls in 2D mode too!
         p->save();
-        p->resetTransform();
+        p->setTransform(baseTransform);
         p->drawImage(QPointF(shakePxX, shakePxY), m_rampsCache);
         p->restore();
         if (phys.rampGlow() > 0.08)
@@ -3052,7 +3056,7 @@ void PlayfieldItem::paint(QPainter *p) {
 
         drawLightningOverlay(p, accent, cyan);
         p->save();
-        p->resetTransform();
+        p->setTransform(baseTransform);
         p->drawImage(QPointF(shakePxX, shakePxY), m_overlayCache);
         p->restore();
     }

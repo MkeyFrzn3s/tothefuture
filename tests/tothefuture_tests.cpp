@@ -118,7 +118,7 @@ private slots:
 
     void physicsLongPlungerDoesNotShakeAtBottomAndLaunchesStrong() {
         PinballPhysics phys;
-        QVERIFY(TableMetrics::PlungerMaxPull >= 85.0);
+        QVERIFY(TableMetrics::PlungerMaxPull >= 65.0 && TableMetrics::PlungerMaxPull <= 75.0);
         phys.spawnBallInPlunger();
 
         // Simulate holding gamepad right stick all the way down (100% pull) for 45 frames:
