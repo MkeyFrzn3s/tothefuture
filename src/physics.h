@@ -22,6 +22,7 @@ struct PinballBall {
     double y = 0.0;
     double vx = 0.0;
     double vy = 0.0;
+    double omega = 0.0; // rad/s spin around playfield Z-axis (enables true rolling vs sliding on flipper rubber)
     double radius = TableMetrics::BallRadius;
     bool inPlungerLane = true;
     bool onRamp = false;
@@ -60,6 +61,7 @@ struct Flipper {
     double activeAngle = 0.0;  // radians
     double angle = 0.0;        // current radians
     double angularVelocity = 0.0;
+    double prevAngularVelocity = 0.0;
     bool pressed = false;
 
     QPointF tip() const;

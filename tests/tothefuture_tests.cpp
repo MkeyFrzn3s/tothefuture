@@ -507,12 +507,23 @@ private slots:
     }
 
     void physicsFlipperRubberBouncesFastBallAndRollsSlowBall() {
+        auto distAboveFlipper = [](const PinballBall &b, const Flipper &f) {
+            const QPointF tip = f.tip();
+            const double abx = tip.x() - f.pivot.x();
+            const double aby = tip.y() - f.pivot.y();
+            const double t = qBound(0.0, ((b.x - f.pivot.x()) * abx + (b.y - f.pivot.y()) * aby) / (abx * abx + aby * aby), 1.0);
+            const double cx = f.pivot.x() + abx * t;
+            const double cy = f.pivot.y() + aby * t;
+            const double r = f.baseRadius + (f.tipRadius - f.baseRadius) * t;
+            return std::hypot(b.x - cx, b.y - cy) - (b.radius + r);
+        };
+
         // 1. High-speed ball slamming onto an already-raised flipper MUST rebound
-        //    strongly off the vulcanized rubber instead of stopping immediately!
+        //    off the vulcanized rubber instead of stopping dead on impact!
         {
             PinballPhysics phys;
             phys.setLeftFlipper(true);
-            for (int i = 0; i < 12; ++i)
+            for (int i = 0; i < 15; ++i)
                 phys.step(1.0 / 60.0); // flipper fully raised & stationary
 
             const auto &f = phys.flippers()[0];
@@ -527,53 +538,58 @@ private slots:
 
             double minVy = 620.0;
             double peakReboundSpeed = 0.0;
-            for (int i = 0; i < 12; ++i) {
+            double maxGap = 0.0;
+            for (int i = 0; i < 18; ++i) {
                 phys.step(1.0 / 60.0);
                 if (!phys.balls().isEmpty()) {
                     const auto &cur = phys.balls().first();
+                    if (i > 3)
+                        maxGap = std::max(maxGap, distAboveFlipper(cur, phys.flippers()[0]));
                     if (cur.vy < 0.0) {
                         minVy = std::min(minVy, cur.vy);
                         peakReboundSpeed = std::max(peakReboundSpeed, std::hypot(cur.vx, cur.vy));
                     }
                 }
             }
-            QVERIFY2(minVy < -170.0 && peakReboundSpeed > 420.0,
-                     qPrintable(QString("Fast ball stuck to raised flipper rubber instead of bouncing! minVy=%1 spd=%2")
-                                    .arg(minVy).arg(peakReboundSpeed)));
+            QVERIFY2(minVy < -100.0 && peakReboundSpeed > 320.0 && maxGap > 12.0,
+                     qPrintable(QString("Fast ball stuck to raised flipper rubber! minVy=%1 spd=%2 gap=%3")
+                                    .arg(minVy).arg(peakReboundSpeed).arg(maxGap)));
         }
 
-        // 2. Low-speed ball landing on a raised flipper must bounce & roll dynamically
-        //    along the blade before settling rather than freezing dead on contact.
+        // 2. Low-speed ball landing on a raised flipper must hug the rubber with minimal
+        //    bounce and roll smoothly along the sloped blade into the pivot cradle!
         {
             PinballPhysics phys;
             phys.setLeftFlipper(true);
-            for (int i = 0; i < 12; ++i)
+            for (int i = 0; i < 15; ++i)
                 phys.step(1.0 / 60.0);
 
             const auto &f = phys.flippers()[0];
             PinballBall slow;
             slow.id = 2;
-            slow.x = f.pivot.x() + std::cos(f.angle) * (f.length * 0.65);
-            slow.y = f.pivot.y() + std::sin(f.angle) * (f.length * 0.65) - 24.0;
-            slow.vx = -30.0;
+            slow.x = f.pivot.x() + std::cos(f.angle) * (f.length * 0.72);
+            slow.y = f.pivot.y() + std::sin(f.angle) * (f.length * 0.72) - 22.0;
+            slow.vx = 0.0;
             slow.vy = 150.0;
             slow.inPlungerLane = false;
             phys.mutableBalls().append(slow);
 
-            bool bouncedUp = false;
+            double maxBounceGap = 0.0;
             double maxRollDist = 0.0;
             const double startX = slow.x;
-            for (int i = 0; i < 45; ++i) {
+            for (int i = 0; i < 60; ++i) {
                 phys.step(1.0 / 60.0);
                 if (!phys.balls().isEmpty()) {
                     const auto &cur = phys.balls().first();
-                    if (cur.vy < -35.0)
-                        bouncedUp = true;
+                    if (i > 4)
+                        maxBounceGap = std::max(maxBounceGap, distAboveFlipper(cur, phys.flippers()[0]));
                     maxRollDist = std::max(maxRollDist, std::abs(cur.x - startX));
                 }
             }
-            QVERIFY2(bouncedUp, "Low-speed ball failed to bounce slightly off flipper rubber!");
-            QVERIFY2(maxRollDist > 12.0, qPrintable(QString("Low-speed ball froze on rubber: rollDist=%1").arg(maxRollDist)));
+            QVERIFY2(maxBounceGap < 5.0,
+                     qPrintable(QString("Slow ball bounced too much on flipper rubber: gap=%1px").arg(maxBounceGap)));
+            QVERIFY2(maxRollDist > 35.0,
+                     qPrintable(QString("Slow ball failed to roll smoothly along flipper: rollDist=%1px").arg(maxRollDist)));
         }
     }
 

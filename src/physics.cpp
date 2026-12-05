@@ -349,6 +349,7 @@ void PinballPhysics::resetTable() {
     for (auto &f : m_flippers) {
         f.angle = f.restAngle;
         f.angularVelocity = 0.0;
+        f.prevAngularVelocity = 0.0;
         f.pressed = false;
     }
     for (auto &b : m_bumpers)
@@ -576,24 +577,52 @@ void PinballPhysics::emitSparks(double x, double y, int count, double baseSpeed,
 }
 
 void PinballPhysics::stepFlippers(double dt) {
+    // VPX / nFozzy-inspired solenoid ramp-up + EOS (End-Of-Stroke) damping:
+    // smooth ~20ms coil acceleration and gentle rubber stop cushioning near full lift,
+    // enabling authentic live-catches, drop-catches, tap-passes, and crisp full shots.
+    constexpr double CoilAccel = 1550.0;   // rad/s^2 snappy solenoid ramp-up
+    constexpr double ReturnAccel = 880.0;  // rad/s^2 crisp mechanical return spring
+    constexpr double EosZone = 0.11;       // ~6.3 deg cushioned EOS deceleration zone
+
     for (auto &f : m_flippers) {
         const double pressure = m_flippersDisabled ? 0.0 : (f.id == 0 ? m_leftPressure : m_rightPressure);
         const double power = f.id == 0 ? m_leftPower : m_rightPower;
         f.pressed = pressure > 0.12;
+        f.prevAngularVelocity = f.angularVelocity;
 
         // Analog target elevation scales smoothly with trigger pressure.
         const double target = f.restAngle + (f.activeAngle - f.restAngle) * pressure;
         const double diff = target - f.angle;
-        const bool movingUp = (f.id == 0 && diff < 0.0) || (f.id != 0 && diff > 0.0);
-        const double upSpeed = FlipperUpSpeed * power;
-        const double maxDelta = (movingUp ? upSpeed : FlipperDownSpeed) * dt;
-        const double prev = f.angle;
-        if (std::abs(diff) <= maxDelta) {
+        const double absDiff = std::abs(diff);
+
+        if (absDiff < 1e-4) {
             f.angle = target;
-        } else {
-            f.angle += (diff > 0.0 ? maxDelta : -maxDelta);
+            f.angularVelocity = 0.0;
+            continue;
         }
-        f.angularVelocity = dt > 1e-6 ? (f.angle - prev) / dt : 0.0;
+
+        const bool movingUp = (f.id == 0 && diff < 0.0) || (f.id != 0 && diff > 0.0);
+        const double maxSpeed = movingUp ? (FlipperUpSpeed * power) : FlipperDownSpeed;
+        // Smooth EOS deceleration in final 6 degrees so live catches cushion naturally.
+        const double eosFactor = (movingUp && absDiff < EosZone) ? (0.35 + 0.65 * (absDiff / EosZone)) : 1.0;
+        const double desiredVel = (diff > 0.0 ? 1.0 : -1.0) * maxSpeed * eosFactor;
+        const double accel = movingUp ? CoilAccel : ReturnAccel;
+        const double maxDv = accel * dt;
+        const double dv = desiredVel - f.angularVelocity;
+        if (std::abs(dv) <= maxDv)
+            f.angularVelocity = desiredVel;
+        else
+            f.angularVelocity += (dv > 0.0 ? maxDv : -maxDv);
+
+        const double prev = f.angle;
+        const double next = f.angle + f.angularVelocity * dt;
+        // Clamp cleanly at target without overshooting.
+        if ((diff > 0.0 && next >= target) || (diff < 0.0 && next <= target)) {
+            f.angle = target;
+            f.angularVelocity = dt > 1e-6 ? (f.angle - prev) / dt : 0.0;
+        } else {
+            f.angle = next;
+        }
     }
 }
 
@@ -654,13 +683,16 @@ void PinballPhysics::resolveWallCollision(PinballBall &ball, const WallSegment &
             ball.vx -= (1.0 + effRest) * vn * nx;
             ball.vy -= (1.0 + effRest) * vn * ny;
             // Time-scaled low rolling friction keeps inlanes and rails silky fast
-            // instead of feeling sticky at 480 Hz sub-stepping.
+            // and couples ball spin naturally into wall contact.
             const double tx = -ny;
             const double ty = nx;
             const double vt = ball.vx * tx + ball.vy * ty;
             const double friction = std::min(0.06, 0.25 * dt);
             ball.vx -= vt * friction * tx;
             ball.vy -= vt * friction * ty;
+            // Sync spin smoothly toward rolling along the wall (prevents artificial spin spikes).
+            const double targetOmega = vt / ball.radius;
+            ball.omega += (targetOmega - ball.omega) * std::min(0.25, 3.5 * dt);
             // Prevent balls from ever balancing dead-center atop a vertical post tip.
             if (std::abs(nx) < 0.06 && ny < -0.94 && std::abs(ball.vx) < 28.0)
                 ball.vx += (ball.x >= cx ? 38.0 : -38.0);
@@ -716,8 +748,8 @@ void PinballPhysics::resolveFlipperCollision(PinballBall &ball, const Flipper &f
     const double relVn = relVx * nx + relVy * ny;
 
     if (relVn < 0.0) {
-        const bool swingingUp = (flipper.id == 0 && flipper.angularVelocity < -1.0) ||
-                                (flipper.id != 0 && flipper.angularVelocity > 1.0);
+        const bool swingingUp = (flipper.id == 0 && flipper.angularVelocity < -1.5) ||
+                                (flipper.id != 0 && flipper.angularVelocity > 1.5);
 
         if (swingingUp) {
             // Real pinball aiming: letting the ball roll out to the conic tip (t -> 1)
@@ -738,50 +770,77 @@ void PinballPhysics::resolveFlipperCollision(PinballBall &ball, const Flipper &f
 
             // Blend 80% precision conic-tip aim with 20% rubber-cushioned reflected physics
             // so clean shots climb all the way into the upper Time Sector & F-L-X lanes!
-            const double rawImpulse = -1.52 * relVn;
+            const double rawImpulse = -1.42 * relVn;
             const double physVx = ball.vx + rawImpulse * nx + surfVx * 0.24;
             const double physVy = ball.vy + rawImpulse * ny + surfVy * 0.24;
 
             ball.vx = std::cos(shotRad) * speed * 0.80 + physVx * 0.20;
             ball.vy = std::sin(shotRad) * speed * 0.80 + physVy * 0.20;
 
+            // Impart natural rolling spin from the conic rubber bat sweep.
+            const double tx = -ny;
+            const double ty = nx;
+            ball.omega = ((ball.vx - surfVx) * tx + (ball.vy - surfVy) * ty) / ball.radius;
+
             emitSparks(cx, cy, 8, 220.0, true);
             events.append({PhysicsEventType::FlipperHit, flipper.id, cx, cy, std::hypot(ball.vx, ball.vy)});
         } else {
-            // Realistic vulcanized flipper rubber physics:
-            // - High-speed impacts rebound strongly off the rubber sleeve (cannot dead-trap
-            //   a fast ball simply by holding the flipper up!).
-            // - Medium/low-speed impacts bounce progressively smaller until settling, while
-            //   properly time-scaled rolling friction lets a slow ball roll up and down the
-            //   sloped blade before coming to rest in the cradle.
+            // Redesigned VPX / nFozzy-style rigid-body flipper rubber mechanics:
+            //
+            // 1. Non-linear elastomer normal restitution:
+            //    - Low normal impacts (< 95 px/s: inlane feeds, rolling, gentle settles)
+            //      have ZERO bounce so the ball stays planted on the rubber and rolls smoothly!
+            //    - Medium impacts (95..240 px/s) have a heavily damped cushion kiss (e <= 0.18),
+            //      quickly transitioning into smooth rolling up and down the sloped bat.
+            //    - High-speed slams (> 240 px/s) rebound decisively (up to e = 0.52) so you
+            //      cannot dead-trap a fast rocket simply by holding the flipper up!
+            //    - Drop-catches work automatically because a dropping flipper's downward surfVy
+            //      reduces impactSpeed = -relVn right into the cushioned roll zone!
             const double impactSpeed = -relVn;
             double restitution = 0.0;
-            if (impactSpeed >= 240.0) {
-                restitution = 0.74;
-            } else if (impactSpeed >= 75.0) {
-                const double u = (impactSpeed - 75.0) / 165.0;
-                restitution = 0.46 + 0.28 * u;
-            } else if (impactSpeed >= 22.0) {
-                const double u = (impactSpeed - 22.0) / 53.0;
-                restitution = 0.16 + 0.30 * u;
+            if (impactSpeed >= 520.0) {
+                restitution = 0.52;
+            } else if (impactSpeed >= 240.0) {
+                const double u = (impactSpeed - 240.0) / 280.0;
+                restitution = 0.18 + 0.34 * u;
+            } else if (impactSpeed >= 95.0) {
+                const double u = (impactSpeed - 95.0) / 145.0;
+                restitution = 0.18 * u * u; // quadratic cushion: almost zero bounce at slow speeds!
             } else {
                 restitution = 0.0;
             }
 
-            const double impulse = -(1.0 + restitution) * relVn;
-            ball.vx += impulse * nx;
-            ball.vy += impulse * ny;
+            const double jn = -(1.0 + restitution) * relVn; // >= 0
+            ball.vx += jn * nx;
+            ball.vy += jn * ny;
 
-            // Time-scaled rolling friction along the rubber sleeve (prevents 480 Hz superglue
-            // freeze so slow balls naturally roll back and forth before settling).
+            // 2. True solid-sphere Coulomb rolling-vs-sliding friction with ball spin (omega):
+            //    Contact-patch slip along tangent t = (-ny, nx) is (relVt - omega * R).
+            //    For a solid steel sphere (I = 2/5 m R^2), effective tangential mass is (2/7) m.
+            //    Sliding friction transfers slip into spin until v_slip == 0 (pure rolling!),
+            //    after which friction vanishes and the ball ROLLS effortlessly up and down
+            //    the rubber blade under gravity and inertia without sticking or hopping!
             const double tx = -ny;
             const double ty = nx;
-            const double vt = relVx * tx + relVy * ty;
-            const double grip = std::min(0.04, (flipper.pressed ? 0.65 : 0.30) * dt);
-            ball.vx -= vt * grip * tx;
-            ball.vy -= vt * grip * ty;
+            const double relVt = relVx * tx + relVy * ty;
+            const double slip = relVt - ball.omega * ball.radius;
+            const double mu = 0.42; // vulcanized pinball rubber coefficient of friction
+            const double maxJt = mu * jn;
+            const double jt = qBound(-maxJt, -(2.0 / 7.0) * slip, maxJt);
 
-            if (impactSpeed > 240.0) {
+            ball.vx += jt * tx;
+            ball.vy += jt * ty;
+            ball.omega -= (2.5 / ball.radius) * jt; // (5/2) * jt / R
+
+            // Subtle time-scaled rubber rolling resistance so a slow ball rolling back and
+            // forth on a held-up flipper glides naturally for ~0.5-1.0s before settling cleanly.
+            const double rollDamp = std::min(0.02, (flipper.pressed ? 0.32 : 0.16) * dt);
+            const double newVt = (ball.vx - surfVx) * tx + (ball.vy - surfVy) * ty;
+            ball.vx -= newVt * rollDamp * tx;
+            ball.vy -= newVt * rollDamp * ty;
+            ball.omega *= (1.0 - rollDamp);
+
+            if (impactSpeed > 280.0) {
                 emitSparks(cx, cy, 4, 150.0, false);
                 events.append({PhysicsEventType::WallHit, -1, cx, cy, impactSpeed});
             }
@@ -907,6 +966,7 @@ void PinballPhysics::stepBallPhysics(PinballBall &ball, double dt, QVector<Physi
     const double drag = std::pow(0.9988, dt * 60.0);
     ball.vx *= drag;
     ball.vy *= drag;
+    ball.omega *= std::pow(0.985, dt * 60.0);
 
     // Clamp max velocity so the simulation stays realistic and stable.
     const double speed = std::hypot(ball.vx, ball.vy);
