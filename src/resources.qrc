@@ -1,6 +1,7 @@
 <RCC>
     <qresource prefix="/">
         <file alias="Main.qml">Main.qml</file>
+        <file alias="tothefuture.svg">../pkgbuild/tothefuture.svg</file>
         <file alias="art/playfield_bg.jpg">art/playfield_bg.jpg</file>
         <file alias="art/backglass.jpg">art/backglass.jpg</file>
         <file alias="art/slingshot_art.jpg">art/slingshot_art.jpg</file>

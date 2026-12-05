@@ -21,7 +21,7 @@ int main(int argc, char *argv[]) {
     // Matches the window to tothefuture.desktop, so the compositor (Wayland app_id)
     // and the launcher pick up the installed icon.
     app.setDesktopFileName("tothefuture");
-    app.setWindowIcon(QIcon::fromTheme("tothefuture"));
+    app.setWindowIcon(QIcon::fromTheme("tothefuture", QIcon(":/tothefuture.svg")));
 
     QQuickStyle::setStyle("Material");
 
