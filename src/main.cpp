@@ -36,6 +36,19 @@ int main(int argc, char *argv[]) {
     Theme theme;
     Backend backend;
 
+    // Optional lightweight play-session telemetry recorder (--record[=path] or TOTHEFUTURE_RECORD=1).
+    QString recordPath = qEnvironmentVariable("TOTHEFUTURE_RECORD");
+    if (recordPath == QLatin1String("1") || recordPath == QLatin1String("true"))
+        recordPath = QStringLiteral("/tmp/tothefuture_session.jsonl");
+    for (const QString &arg : app.arguments().mid(1)) {
+        if (arg == QLatin1String("--record"))
+            recordPath = QStringLiteral("/tmp/tothefuture_session.jsonl");
+        else if (arg.startsWith(QLatin1String("--record=")))
+            recordPath = arg.mid(9);
+    }
+    if (!recordPath.isEmpty())
+        backend.enableTelemetry(recordPath);
+
     // Suspend audio & render loop immediately when the app loses focus or moves to another workspace.
     QObject::connect(&app, &QGuiApplication::applicationStateChanged, &backend,
                      [&backend](Qt::ApplicationState state) {

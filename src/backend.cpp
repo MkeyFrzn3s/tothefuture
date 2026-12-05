@@ -18,6 +18,102 @@ Backend::Backend(const QString &highScorePath, const QString &customAudioDir, bo
     m_loopTimer.start();
 }
 
+Backend::~Backend() {
+    if (m_telemetryFile.isOpen()) {
+        m_telemetryStream.flush();
+        m_telemetryFile.close();
+    }
+}
+
+namespace {
+const char *telemetryEventName(PhysicsEventType t) {
+    switch (t) {
+    case PhysicsEventType::BumperHit: return "BumperHit";
+    case PhysicsEventType::SlingshotHit: return "SlingshotHit";
+    case PhysicsEventType::RolloverHit: return "RolloverHit";
+    case PhysicsEventType::DropTargetHit: return "DropTargetHit";
+    case PhysicsEventType::DropBankCleared: return "DropBankCleared";
+    case PhysicsEventType::StandupTargetHit: return "StandupTargetHit";
+    case PhysicsEventType::UpperSectorTargetHit: return "UpperSectorTargetHit";
+    case PhysicsEventType::UpperSectorCleared: return "UpperSectorCleared";
+    case PhysicsEventType::SpinnerTick: return "SpinnerTick";
+    case PhysicsEventType::LeftOrbitPass: return "LeftOrbitPass";
+    case PhysicsEventType::RightOrbitPass: return "RightOrbitPass";
+    case PhysicsEventType::FullOrbitLoop: return "FullOrbitLoop";
+    case PhysicsEventType::CybertruckRampShot: return "CybertruckRampShot";
+    case PhysicsEventType::TimePortalRampShot: return "TimePortalRampShot";
+    case PhysicsEventType::TimeWarpNodeHit: return "TimeWarpNodeHit";
+    case PhysicsEventType::ClockTowerSaucer: return "ClockTowerSaucer";
+    case PhysicsEventType::ScientistMeeting: return "ScientistMeeting";
+    case PhysicsEventType::ScientistRelease: return "ScientistRelease";
+    case PhysicsEventType::KickbackSaved: return "KickbackSaved";
+    case PhysicsEventType::WallHit: return "WallHit";
+    case PhysicsEventType::FlipperHit: return "FlipperHit";
+    case PhysicsEventType::CenterPostHit: return "CenterPostHit";
+    case PhysicsEventType::PlungerStrike: return "PlungerStrike";
+    case PhysicsEventType::BallLaunched: return "BallLaunched";
+    case PhysicsEventType::BallDrained: return "BallDrained";
+    }
+    return "Unknown";
+}
+} // namespace
+
+bool Backend::enableTelemetry(const QString &filePath) {
+    if (m_telemetryFile.isOpen()) {
+        m_telemetryStream.flush();
+        m_telemetryFile.close();
+    }
+    m_telemetryFile.setFileName(filePath);
+    if (!m_telemetryFile.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text))
+        return false;
+    m_telemetryStream.setDevice(&m_telemetryFile);
+    m_telemetryTime = 0.0;
+    m_telemetryPosAccum = 0.0;
+    m_telemetryFlushAccum = 0.0;
+    logTelemetryLine(QStringLiteral(R"({"t":0.0,"ev":"session_open","ver":"0.1.0"})"), true);
+    return true;
+}
+
+void Backend::logTelemetryLine(const QString &jsonLine, bool flushNow) {
+    if (!m_telemetryFile.isOpen())
+        return;
+    m_telemetryStream << jsonLine << '\n';
+    if (flushNow)
+        m_telemetryStream.flush();
+}
+
+void Backend::logTelemetryInput(const char *what, double val) {
+    if (!m_telemetryFile.isOpen())
+        return;
+    logTelemetryLine(QStringLiteral(R"({"t":%1,"ev":"input","what":"%2","val":%3})")
+                         .arg(m_telemetryTime, 0, 'f', 3)
+                         .arg(QLatin1String(what))
+                         .arg(val, 0, 'f', 2));
+}
+
+void Backend::logTelemetryPhysics(const PhysicsEvent &ev) {
+    if (!m_telemetryFile.isOpen())
+        return;
+    const bool flush = (ev.type == PhysicsEventType::BallDrained || ev.type == PhysicsEventType::ScientistMeeting);
+    logTelemetryLine(
+        QStringLiteral(R"({"t":%1,"ev":"phys","type":"%2","id":%3,"x":%4,"y":%5,"spd":%6,"score":%7,"ch":%8,"prog":%9,"era":"%10","ball":%11,"mph":%12,"combo":%13,"save":%14})")
+            .arg(m_telemetryTime, 0, 'f', 3)
+            .arg(QLatin1String(telemetryEventName(ev.type)))
+            .arg(ev.elementId)
+            .arg(ev.x, 0, 'f', 1)
+            .arg(ev.y, 0, 'f', 1)
+            .arg(ev.speed, 0, 'f', 0)
+            .arg(m_score)
+            .arg(m_storyChapter)
+            .arg(m_storyProgress)
+            .arg(m_timeEra)
+            .arg(m_ball)
+            .arg(speedMph())
+            .arg(m_comboCount)
+            .arg(m_ballSaveTimer > 0.0 ? 1 : 0),
+        flush);
+}
+
 int Backend::storyTarget() const {
     switch (m_storyChapter) {
     case 1: return 3;  // 3 orbits/ramps -> 88 MPH
@@ -201,6 +297,7 @@ void Backend::startGame() {
     m_physics.spawnBallInPlunger();
     m_audio.setMusicMode(MusicMode::Playing);
     showBanner(tr("TO THE FUTURE"), tr("Hold Space to launch — aim for F-L-X Skill Shot"), 2.8);
+    logTelemetryLine(QStringLiteral(R"({"t":%1,"ev":"start"})").arg(m_telemetryTime, 0, 'f', 3), true);
 
     emit stateChanged();
     emit hudChanged();
@@ -232,6 +329,7 @@ bool Backend::releaseDocLab() {
     m_ballSaveTimer = std::max(m_ballSaveTimer, 2.5);
     m_audio.playSfx(SoundEffect::Launch, 0.72f, 1.12f);
     m_gamepad.rumble(0.28f, 0.45f, 80);
+    logTelemetryInput("doc_release", 1.0);
     emit hudChanged();
     return true;
 }
@@ -243,6 +341,7 @@ void Backend::setLeftFlipper(bool pressed) {
         releaseDocLab();
     if (pressed != m_leftHeld) {
         m_leftHeld = pressed;
+        logTelemetryInput("L_flip", pressed ? 1.0 : 0.0);
         if (!m_tilted)
             m_audio.playSfx(pressed ? SoundEffect::FlipperUp : SoundEffect::FlipperDown, pressed ? 0.72f : 0.35f, 0.98f);
     }
@@ -256,6 +355,7 @@ void Backend::setRightFlipper(bool pressed) {
         releaseDocLab();
     if (pressed != m_rightHeld) {
         m_rightHeld = pressed;
+        logTelemetryInput("R_flip", pressed ? 1.0 : 0.0);
         if (!m_tilted)
             m_audio.playSfx(pressed ? SoundEffect::FlipperUp : SoundEffect::FlipperDown, pressed ? 0.75f : 0.35f, 1.04f);
     }
@@ -265,6 +365,7 @@ void Backend::setRightFlipper(bool pressed) {
 void Backend::setPlungerHeld(bool held) {
     if (m_gameState != "playing")
         return;
+    logTelemetryInput("plunger", held ? 1.0 : m_physics.plungerPull());
     m_physics.setPlungerHeld(held);
 }
 
@@ -278,6 +379,7 @@ void Backend::applyNudge(double dx, double dy) {
         return;
 
     m_nudgeCooldown = 0.25;
+    logTelemetryInput("nudge", dx);
     m_physics.nudge(dx, dy);
     m_tiltWarnings++;
     m_tiltCooldown = 7.5;
@@ -563,6 +665,13 @@ void Backend::completeCurrentChapter() {
         break;
     }
     }
+    logTelemetryLine(QStringLiteral(R"({"t":%1,"ev":"chapter","ch":%2,"loop":%3,"era":"%4","score":%5})")
+                         .arg(m_telemetryTime, 0, 'f', 3)
+                         .arg(m_storyChapter)
+                         .arg(m_storyLoop)
+                         .arg(m_timeEra)
+                         .arg(m_score),
+                     true);
 }
 
 void Backend::startClockTowerMultiball() {
@@ -1084,6 +1193,14 @@ void Backend::serveNextBall() {
     }
 
     // Game Over — check if score qualifies for the Top 10 arcade leaderboard.
+    logTelemetryLine(QStringLiteral(R"({"t":%1,"ev":"gameover","score":%2,"ch":%3,"loop":%4,"lab":%5,"era":"%6"})")
+                         .arg(m_telemetryTime, 0, 'f', 3)
+                         .arg(m_score)
+                         .arg(m_storyChapter)
+                         .arg(m_storyLoop)
+                         .arg(m_labVisits)
+                         .arg(m_timeEra),
+                     true);
     m_audio.setMusicMode(MusicMode::Idle);
     m_audio.playSfx(SoundEffect::GameOver, 0.9f);
     if (m_highScores.qualifies(m_score)) {
@@ -1174,8 +1291,41 @@ void Backend::stepSimulation(double dt) {
 
     const auto events = m_physics.step(clampedDt);
     bool hudDirty = !events.isEmpty();
-    for (const auto &ev : events)
+    for (const auto &ev : events) {
         handlePhysicsEvent(ev);
+        logTelemetryPhysics(ev);
+    }
+
+    if (m_telemetryFile.isOpen()) {
+        m_telemetryTime += clampedDt;
+        m_telemetryPosAccum += clampedDt;
+        m_telemetryFlushAccum += clampedDt;
+        if (m_telemetryPosAccum >= 0.083 && !m_physics.balls().isEmpty()) {
+            m_telemetryPosAccum = 0.0;
+            QString bStr;
+            for (int i = 0; i < m_physics.balls().size(); ++i) {
+                const auto &b = m_physics.balls()[i];
+                if (i > 0)
+                    bStr += ',';
+                bStr += QStringLiteral("[%1,%2,%3,%4,%5]")
+                            .arg(b.x, 0, 'f', 1)
+                            .arg(b.y, 0, 'f', 1)
+                            .arg(b.vx, 0, 'f', 0)
+                            .arg(b.vy, 0, 'f', 0)
+                            .arg(b.onRamp ? 1 : 0);
+            }
+            logTelemetryLine(QStringLiteral(R"({"t":%1,"ev":"pos","balls":[%2],"ch":%3,"era":"%4","doc":%5})")
+                                 .arg(m_telemetryTime, 0, 'f', 3)
+                                 .arg(bStr)
+                                 .arg(m_storyChapter)
+                                 .arg(m_timeEra)
+                                 .arg(m_physics.isScientistMeetingActive() ? 1 : 0));
+        }
+        if (m_telemetryFlushAccum >= 1.0) {
+            m_telemetryFlushAccum = 0.0;
+            m_telemetryStream.flush();
+        }
+    }
 
     const int curSpeed = speedMph();
     const bool curBallSave = ballSaveActive();
@@ -1229,6 +1379,7 @@ void Backend::pollGamepad() {
         const bool nowLeft = pad.leftTrigger > 0.12;
         if (nowLeft != m_padLeftActive) {
             m_padLeftActive = nowLeft;
+            logTelemetryInput("L_flip", nowLeft ? pad.leftTrigger : 0.0);
             if (nowLeft && m_physics.isScientistMeetingActive())
                 releaseDocLab();
             if (!m_tilted) {
@@ -1246,6 +1397,7 @@ void Backend::pollGamepad() {
         const bool nowRight = pad.rightTrigger > 0.12;
         if (nowRight != m_padRightActive) {
             m_padRightActive = nowRight;
+            logTelemetryInput("R_flip", nowRight ? pad.rightTrigger : 0.0);
             if (nowRight && m_physics.isScientistMeetingActive())
                 releaseDocLab();
             if (!m_tilted) {

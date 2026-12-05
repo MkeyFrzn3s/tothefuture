@@ -1,9 +1,11 @@
 #pragma once
 
 #include <QElapsedTimer>
+#include <QFile>
 #include <QObject>
 #include <QString>
 #include <QStringList>
+#include <QTextStream>
 #include <QTimer>
 #include <QVariantList>
 
@@ -60,6 +62,10 @@ class Backend : public QObject {
 public:
     explicit Backend(const QString &highScorePath = {}, const QString &customAudioDir = {}, bool enableAudio = true,
                      QObject *parent = nullptr);
+    ~Backend() override;
+
+    // Optional play-session JSONL telemetry recorder (dormant unless --record or TOTHEFUTURE_RECORD is set).
+    bool enableTelemetry(const QString &filePath);
 
     QString gameState() const { return m_gameState; }
     double score() const { return static_cast<double>(m_score); }
@@ -183,6 +189,9 @@ private:
     void serveNextBall();
     void applyNudge(double dx, double dy);
     bool releaseDocLab();
+    void logTelemetryLine(const QString &jsonLine, bool flushNow = false);
+    void logTelemetryInput(const char *what, double val);
+    void logTelemetryPhysics(const PhysicsEvent &ev);
 
     PinballPhysics m_physics;
     AudioEngine m_audio;
@@ -270,4 +279,10 @@ private:
     bool m_lastHudInPlunger = false;
     bool m_lastHudScientistMeeting = false;
     QString m_lastHudEra;
+
+    QFile m_telemetryFile;
+    QTextStream m_telemetryStream;
+    double m_telemetryTime = 0.0;
+    double m_telemetryPosAccum = 0.0;
+    double m_telemetryFlushAccum = 0.0;
 };
