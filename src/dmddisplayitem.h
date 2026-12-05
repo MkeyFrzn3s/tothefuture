@@ -35,6 +35,8 @@ private:
     void ensureDotMask(int w, int h);
     void drawScoreboard(QPainter *p, const QRectF &r, const QColor &amber, const QColor &cyan) const;
     void drawScientistBriefing(QPainter *p, const QRectF &r, const QColor &amber, const QColor &cyan) const;
+    void drawLabStoryMonitor(QPainter *p, const QRectF &box, int chapter, double animT,
+                             const QColor &amber, const QColor &cyan) const;
     void drawCutscene(QPainter *p, const QRectF &r, const QString &clip, double t,
                       const QColor &amber, const QColor &cyan) const;
     void drawMiniCybertruck(QPainter *p, double x, double y, double scale, const QColor &amber,

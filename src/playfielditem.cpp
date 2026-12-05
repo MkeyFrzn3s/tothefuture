@@ -2258,8 +2258,10 @@ void PlayfieldItem::drawPortalRampDynamic(QPainter *p, const QColor &accent, con
     p->restore();
 
     // Recessed circular jewel lens inside the vortex showing destination era.
-    drawCircleInsert(p, vortex, 12.0, portalCol, 0.55 + 0.45 * glow,
-                     m_backend->timeEra() == "1955" ? QStringLiteral("85") : QStringLiteral("55"));
+    const QString nextEraCode = (m_backend->timeEra() == "1985") ? QStringLiteral("55")
+                              : (m_backend->timeEra() == "1955") ? QStringLiteral("2K")
+                                                                 : QStringLiteral("85");
+    drawCircleInsert(p, vortex, 12.0, portalCol, 0.55 + 0.45 * glow, nextEraCode);
     p->restore();
 
     // 3 sequential glowing 1-2-3 polycarbonate chevron lenses leading cleanly up
@@ -2496,6 +2498,57 @@ void PlayfieldItem::paint(QPainter *p) {
     if (view3D)
         p->setTransform(planeTransform(0.0, true), true);
 
+    // Subtle Era-Reactive General Illumination (GI) arcade lamp pools on the clearcoated deck!
+    {
+        const double giBreath = 0.88 + 0.12 * std::sin(m_backend->fluxPulse() * 1.4);
+        const QColor giTop = (era == "1955") ? QColor("#FF9B24")
+                           : (era == "2085") ? QColor("#2AE8FF")
+                                             : accent;
+        const QColor giLow = (era == "1955") ? QColor("#FFC466")
+                           : (era == "2085") ? QColor("#FF48B8")
+                                             : cyan;
+        const double giBoost = m_backend->multiballActive() ? 1.35 : (m_backend->eraWarpActive() ? 1.25 : 1.0);
+        auto drawGiPool = [&](QPointF c, double rad, const QColor &col, double alpha) {
+            QRadialGradient g(c, rad);
+            QColor c0 = col;
+            c0.setAlphaF(qBound(0.0, alpha * giBreath * giBoost, 0.24));
+            g.setColorAt(0.0, c0);
+            g.setColorAt(1.0, Qt::transparent);
+            p->setBrush(g);
+            p->setPen(Qt::NoPen);
+            p->drawEllipse(c, rad, rad);
+        };
+        drawGiPool({274.0, 244.0}, 155.0, giTop, 0.12);
+        drawGiPool({104.0, 765.0}, 105.0, giLow, 0.10);
+        drawGiPool({400.0, 765.0}, 105.0, giTop, 0.10);
+    }
+
+    // Animated Bidirectional Top-Arch Orbit Chase LEDs (7 jewel inserts curving over the upper dome)!
+    {
+        const double chaseTimer = phys.topArchChaseTimer();
+        const int chaseDir = phys.topArchChaseDir();
+        const double phase = m_backend->fluxPulse() * (chaseTimer > 0.01 ? 5.2 : 1.2);
+        for (int i = 0; i < 7; ++i) {
+            const double deg = -152.0 + i * (124.0 / 6.0);
+            const double rad = deg * M_PI / 180.0;
+            const QPointF pt(271.0 + std::cos(rad) * 224.0, 240.0 + std::sin(rad) * 192.0);
+            double lit = 0.16;
+            QColor ledCol = (i % 2 == 0) ? cyan : accent;
+            if (chaseTimer > 0.01) {
+                const double waveIdx = std::fmod(chaseDir > 0 ? phase * 2.2 : (7.0 - std::fmod(phase * 2.2, 7.0)), 7.0);
+                double d = std::abs(static_cast<double>(i) - waveIdx);
+                d = std::min(d, 7.0 - d);
+                lit = qBound(0.18, 1.0 - d * 0.42, 1.0);
+                ledCol = (chaseDir > 0) ? accent : cyan;
+            } else if (m_backend->multiballActive()) {
+                lit = 0.35 + 0.65 * (0.5 + 0.5 * std::sin(phase * 3.0 + i * 0.9));
+            } else {
+                lit = 0.14 + 0.16 * (0.5 + 0.5 * std::sin(phase + i * 0.85));
+            }
+            drawCircleInsert(p, pt, 6.2, ledCol, lit);
+        }
+    }
+
     drawFluxCore(p, accent, cyan);
     drawCybertruckOverlay(p, accent, cyan, m_backend->speedMph());
     drawSequenceAndSpeedArrows(p, accent, cyan);
@@ -2600,6 +2653,10 @@ void PlayfieldItem::paint(QPainter *p) {
         p->setPen(QPen(QColor("#dce8f8"), 1.4));
         p->drawLine(QPointF(hc.x() - 1.2, hc.y() - 0.5), QPointF(hc.x() + 1.2, hc.y() - 0.5));
 
+        // Subtle guiding chevron below-left pointing gently into DOC LAB so it's easy to spot!
+        drawArrowInsert(p, {hc.x() - 34.0, hc.y() + 14.0}, 52.0, 7.5, meeting ? accent : cyan,
+                        meeting ? 1.0 : (0.30 + 0.45 * pulse));
+
         drawPillInsert(p, QRectF(hc.x() - 31.0, hc.y() + hr + 4.0, 62.0, 13.5),
                        meeting ? accent : cyan, meeting ? 1.0 : (0.35 + 0.55 * phys.scientistGlow()),
                        QStringLiteral("DOC LAB"));
@@ -2654,8 +2711,10 @@ void PlayfieldItem::paint(QPainter *p) {
             drawArrowInsert(p, pPts[i], 18.0, 9.5, earned ? accent : portalCol, aLit, QString::number(i + 1));
         }
         drawPillInsert(p, QRectF(378.0, 326.0, 56.0, 14.0), portalCol, std::max(pGlow, pPulse) * 0.90, QStringLiteral("WARP"));
-        drawCircleInsert(p, {386.0, 102.0}, 12.0, portalCol, 0.55 + 0.45 * pGlow,
-                         m_backend->timeEra() == "1955" ? QStringLiteral("85") : QStringLiteral("55"));
+        const QString nextEraCode = (m_backend->timeEra() == "1985") ? QStringLiteral("55")
+                                  : (m_backend->timeEra() == "1955") ? QStringLiteral("2K")
+                                                                     : QStringLiteral("85");
+        drawCircleInsert(p, {386.0, 102.0}, 12.0, portalCol, 0.55 + 0.45 * pGlow, nextEraCode);
     }
 
     // Center Rubber Drain Post + Spring Plunger + Spinner on deck (slightly elevated in 3D!).
@@ -2916,20 +2975,38 @@ void PlayfieldItem::paint(QPainter *p) {
                 }
             }
 
-            // Grounded shadow on the z=0 playfield deck.
+            // Grounded shadow + glossy clearcoat playfield reflection glint on z=0 deck!
+            if (!b.onRamp) {
+                QRadialGradient deckRefl(project3D(b.x, b.y + 4.0, 0.0, true), b.radius * sSh * 1.45);
+                QColor rc = (era == "1955") ? QColor("#FFC870") : cyan;
+                rc.setAlpha(46);
+                deckRefl.setColorAt(0.0, rc);
+                deckRefl.setColorAt(1.0, Qt::transparent);
+                p->setBrush(deckRefl);
+                p->setPen(Qt::NoPen);
+                p->drawEllipse(project3D(b.x, b.y + 4.0, 0.0, true), b.radius * sSh * 1.45, b.radius * sSh * 1.15);
+            }
             p->setBrush(QColor(0, 0, 0, b.onRamp ? 88 : 145));
             p->setPen(Qt::NoPen);
             p->drawEllipse(shPos, b.radius * sSh * 1.06, b.radius * sSh * 0.92);
 
-            // Mirror-chrome steel sphere with top specular sky glint.
+            // Mirror-chrome steel sphere with crisp studio overhead reflection + era rim bounce!
             QRadialGradient sphere(pos.x() - rr * 0.34, pos.y() - rr * 0.36, rr * 1.45);
             sphere.setColorAt(0.0, QColor("#FFFFFF"));
-            sphere.setColorAt(0.32, QColor("#DCE6F5"));
-            sphere.setColorAt(0.72, QColor("#536278"));
-            sphere.setColorAt(1.0, accent.darker(180));
+            sphere.setColorAt(0.28, QColor("#E4EEFC"));
+            sphere.setColorAt(0.66, QColor("#4B5B73"));
+            sphere.setColorAt(0.88, QColor("#1F2A3B"));
+            sphere.setColorAt(1.0, (era == "2085" ? cyan : accent).darker(145));
             p->setBrush(sphere);
-            p->setPen(QPen(QColor("#FFFFFF"), 0.8));
+            p->setPen(QPen(QColor("#FFFFFF"), 0.85));
             p->drawEllipse(pos, rr, rr);
+
+            // Secondary lower-right arcade neon rim glint on polished chrome sphere.
+            QColor rimCol = (era == "1955") ? QColor("#FFAA38") : cyan;
+            rimCol.setAlpha(155);
+            p->setBrush(Qt::NoBrush);
+            p->setPen(QPen(rimCol, 1.15, Qt::SolidLine, Qt::RoundCap));
+            p->drawArc(QRectF(pos.x() - rr * 0.78, pos.y() - rr * 0.78, rr * 1.56, rr * 1.56), -75 * 16, 65 * 16);
             p->restore();
         };
 

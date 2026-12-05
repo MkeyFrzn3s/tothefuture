@@ -342,6 +342,12 @@ void PinballPhysics::resetTable() {
     m_portalRampGlow = 0.0;
     m_portalCooldown = 0.0;
     m_orbitCooldown = 0.0;
+    m_rightOrbitCooldown = 0.0;
+    m_launchOrbitGrace = 0.0;
+    m_lastOrbitSide = 0;
+    m_orbitLoopWindow = 0.0;
+    m_topArchChaseTimer = 0.0;
+    m_topArchChaseDir = 1;
     m_dropBankResetTimer = 0.0;
     m_slingFlash[0] = m_slingFlash[1] = 0.0;
     m_shakeX = m_shakeY = 0.0;
@@ -427,16 +433,17 @@ bool PinballPhysics::releaseScientistMeeting() {
     for (auto &b : m_balls) {
         if (b.lockedInScientistHole) {
             b.lockedInScientistHole = false;
-            // Gently kick ball out down-left into the center playfield toward the flippers.
-            b.x = m_scientistHoleCenter.x() - 10.0;
+            // Safely feed the ball cleanly past the left slingshot right onto the center of
+            // the lower-left flipper blade (x ~ 170..190 at y=855, never down the center drain!).
+            b.x = m_scientistHoleCenter.x() - 12.0;
             b.y = m_scientistHoleCenter.y() + 8.0;
-            b.vx = -215.0 + (randUnit() - 0.5) * 65.0;
-            b.vy = 235.0 + randUnit() * 55.0;
+            b.vx = -345.0 + (randUnit() - 0.5) * 20.0;
+            b.vy = 135.0 + (randUnit() - 0.5) * 16.0;
             released = true;
         }
     }
     if (released) {
-        m_scientistCooldown = 1.6;
+        m_scientistCooldown = 2.0;
         m_scientistGlow = 1.0;
         emitSparks(m_scientistHoleCenter.x(), m_scientistHoleCenter.y(), 16, 260.0, false);
     }
@@ -679,8 +686,14 @@ void PinballPhysics::resolveWallCollision(PinballBall &ball, const WallSegment &
             // Flexible spring-wire one-way gate at the top arch: absorbs varying
             // horizontal momentum and scatters high-speed launches across F, L, and X!
             const bool isTopWireGate = wall.oneWay && ball.y < 130.0 && ball.x < 200.0 && impactSpeed > 150.0;
+            // Plunger-lane one-way gate damper: absorbs violent clockwise rebounds from
+            // fast top-arch loops and guides balls cleanly down the right wall onto the
+            // Upper-Right Flipper feed rail instead of bouncing them into the center drain!
+            const bool isPlungerGateFeed = wall.oneWay && ball.x > 460.0 && ball.y > 140.0 && ball.y < 255.0 && impactSpeed > 110.0;
             if (isTopWireGate)
                 effRest = 0.14 + randUnit() * 0.58;
+            else if (isPlungerGateFeed)
+                effRest = 0.08;
 
             ball.vx -= (1.0 + effRest) * vn * nx;
             ball.vy -= (1.0 + effRest) * vn * ny;
@@ -700,10 +713,16 @@ void PinballPhysics::resolveWallCollision(PinballBall &ball, const WallSegment &
                 ball.vx += (ball.x >= cx ? 38.0 : -38.0);
             if (isTopWireGate) {
                 // Realistic flexible wire-flapper scatter: rebounding balls span
-                // evenly across F (soft absorption), L (mid arc), and X (lively arc)!
+                // cleanly across F (soft), L (mid), and X (lively) into Tesla Bumpers
+                // without ever overshooting past X back down the right outer wall!
                 const double r = randUnit();
-                ball.vx = 75.0 + r * 365.0;
-                ball.vy = -55.0 * r + 45.0 + (randUnit() - 0.5) * 35.0;
+                ball.vx = 75.0 + r * 275.0;
+                ball.vy = -45.0 * r + 50.0 + (randUnit() - 0.5) * 28.0;
+            } else if (isPlungerGateFeed) {
+                // Channel clockwise top-arch loops smoothly down the right wall
+                // straight onto the Upper-Right Flipper feed rail ({486,346} -> {452,466})!
+                ball.vx = qBound(-64.0, ball.vx, -18.0);
+                ball.vy = qBound(220.0, std::max(ball.vy, impactSpeed * 0.62), 410.0);
             }
             if (impactSpeed > 260.0) {
                 emitSparks(cx, cy, 4, 140.0, false);
@@ -1007,6 +1026,7 @@ void PinballPhysics::stepBallPhysics(PinballBall &ball, double dt, QVector<Physi
         }
     } else if (ball.inPlungerLane) {
         ball.inPlungerLane = false;
+        m_launchOrbitGrace = 1.15;
         events.append({PhysicsEventType::BallLaunched, ball.id, ball.x, ball.y, std::hypot(ball.vx, ball.vy)});
     }
 
@@ -1299,12 +1319,63 @@ void PinballPhysics::stepBallPhysics(PinballBall &ball, double dt, QVector<Physi
         }
     }
 
-    // 11. Left Orbit 88 MPH Speed Trap sensor.
-    if (m_orbitCooldown <= 0.0 && ball.x < 72.0 && ball.y > 168.0 && ball.y < 238.0 &&
-        std::hypot(ball.vx, ball.vy) > 220.0) {
-        m_orbitCooldown = 0.85;
-        emitSparks(ball.x, ball.y, 10, 240.0, true);
-        events.append({PhysicsEventType::LeftOrbitPass, 0, ball.x, ball.y, std::hypot(ball.vx, ball.vy)});
+    // 11. Left Orbit 88 MPH Speed Trap sensor (also arms Clockwise Top-Arch Full Loop!).
+    {
+        const double spd = std::hypot(ball.vx, ball.vy);
+        if (m_orbitCooldown <= 0.0 && ball.x < 72.0 && ball.y > 168.0 && ball.y < 238.0 && spd > 220.0) {
+            m_orbitCooldown = 0.85;
+            emitSparks(ball.x, ball.y, 10, 240.0, true);
+            events.append({PhysicsEventType::LeftOrbitPass, 0, ball.x, ball.y, spd});
+            if (ball.vy < -80.0) {
+                m_lastOrbitSide = -1;
+                m_orbitLoopWindow = 2.0;
+                m_topArchChaseDir = 1;
+                m_topArchChaseTimer = 1.5;
+            } else if (m_lastOrbitSide == 1 && m_orbitLoopWindow > 0.0) {
+                m_lastOrbitSide = 0;
+                m_orbitLoopWindow = 0.0;
+                m_topArchChaseDir = -1;
+                m_topArchChaseTimer = 1.65;
+                emitSparks(ball.x, ball.y, 14, 280.0, false);
+                events.append({PhysicsEventType::FullOrbitLoop, -1, ball.x, ball.y, spd});
+            }
+        }
+
+        // 11b. Right Orbit & Bidirectional Top-Arch Full Loop sensors!
+        //      Rewards balls whipping around the upper arch in BOTH directions:
+        //      - Clockwise (Left -> Top -> Right): completes Full Loop + feeds Upper-Right Flipper!
+        //      - Counter-Clockwise (Right -> Top -> F-L-X): scores Right Orbit + Full Loop into Bumper Mayhem!
+        if (m_launchOrbitGrace <= 0.0 && spd > 185.0 &&
+            ball.x > 382.0 && ball.x < 486.0 && ball.y > 115.0 && ball.y < 265.0) {
+            if (m_lastOrbitSide == -1 && m_orbitLoopWindow > 0.0) {
+                // Completed a full Clockwise (Left -> Right) Top-Arch Loop!
+                m_lastOrbitSide = 0;
+                m_orbitLoopWindow = 0.0;
+                m_rightOrbitCooldown = 0.85;
+                m_topArchChaseDir = 1;
+                m_topArchChaseTimer = 1.65;
+                emitSparks(ball.x, ball.y, 14, 280.0, true);
+                events.append({PhysicsEventType::FullOrbitLoop, 1, ball.x, ball.y, spd});
+            } else if (m_rightOrbitCooldown <= 0.0 && (ball.vy < -105.0 || ball.vx < -140.0)) {
+                // Entered upper arch Counter-Clockwise (Right -> Left)!
+                m_rightOrbitCooldown = 0.85;
+                m_lastOrbitSide = 1;
+                m_orbitLoopWindow = 2.0;
+                m_topArchChaseDir = -1;
+                m_topArchChaseTimer = 1.5;
+                emitSparks(ball.x, ball.y, 12, 260.0, false);
+                events.append({PhysicsEventType::RightOrbitPass, 1, ball.x, ball.y, spd});
+            }
+        } else if (m_lastOrbitSide == 1 && m_orbitLoopWindow > 0.0 &&
+                   ball.x < 205.0 && ball.y < 148.0) {
+            // Counter-Clockwise (Right -> Top-Left) loop swept all the way across the top arch into F-L-X!
+            m_lastOrbitSide = 0;
+            m_orbitLoopWindow = 0.0;
+            m_topArchChaseDir = -1;
+            m_topArchChaseTimer = 1.65;
+            emitSparks(ball.x, ball.y, 14, 280.0, false);
+            events.append({PhysicsEventType::FullOrbitLoop, -1, ball.x, ball.y, spd});
+        }
     }
 
     // 12. Cybertruck Steel Ramp entrance (sweet spot for the upper-right flipper cross-shot!).
@@ -1348,12 +1419,15 @@ void PinballPhysics::stepBallPhysics(PinballBall &ball, double dt, QVector<Physi
         }
     }
 
-    // 13b. Scientist Meeting Hole below the upper-right flipper — pauses the ball
-    //      indefinitely so the player can read Doc's instructions on the upper DMD,
-    //      resuming as soon as the player moves either flipper!
+    // 13b. Scientist Meeting Hole below the upper-right flipper ("DOC LAB") —
+    //      generous magnetic scoop bevel makes visiting Doc easy & inviting, pausing the ball
+    //      so the player can read Doc's story briefing on the upper DMD until moving a flipper!
     if (m_scientistCooldown <= 0.0) {
-        const double dist = std::hypot(ball.x - m_scientistHoleCenter.x(), ball.y - m_scientistHoleCenter.y());
-        if (dist < m_scientistHoleRadius && std::hypot(ball.vx, ball.vy) < 960.0) {
+        const double dx = m_scientistHoleCenter.x() - ball.x;
+        const double dy = m_scientistHoleCenter.y() - ball.y;
+        const double dist = std::hypot(dx, dy);
+        const double spd = std::hypot(ball.vx, ball.vy);
+        if (dist < m_scientistHoleRadius && spd < 980.0) {
             ball.lockedInScientistHole = true;
             ball.vx = 0.0;
             ball.vy = 0.0;
@@ -1362,6 +1436,12 @@ void PinballPhysics::stepBallPhysics(PinballBall &ball, double dt, QVector<Physi
             emitSparks(m_scientistHoleCenter.x(), m_scientistHoleCenter.y(), 16, 240.0, false);
             events.append({PhysicsEventType::ScientistMeeting, 0, m_scientistHoleCenter.x(), m_scientistHoleCenter.y(), 0.0});
             return;
+        }
+        // Subtle recessed scoop lip gently funnels slow/medium nearby shots cleanly into Doc's Lab!
+        if (dist > 1e-4 && dist < m_scientistHoleRadius + 15.0 && spd < 500.0) {
+            const double pull = 680.0 * (1.0 - (dist - m_scientistHoleRadius) / 15.0);
+            ball.vx += (dx / dist) * pull * dt;
+            ball.vy += (dy / dist) * pull * dt;
         }
     }
 
@@ -1431,6 +1511,14 @@ QVector<PhysicsEvent> PinballPhysics::step(double dt) {
     m_portalRampGlow = std::max(0.0, m_portalRampGlow - clampedDt * 1.3);
     m_portalCooldown = std::max(0.0, m_portalCooldown - clampedDt);
     m_orbitCooldown = std::max(0.0, m_orbitCooldown - clampedDt);
+    m_rightOrbitCooldown = std::max(0.0, m_rightOrbitCooldown - clampedDt);
+    m_launchOrbitGrace = std::max(0.0, m_launchOrbitGrace - clampedDt);
+    if (m_orbitLoopWindow > 0.0) {
+        m_orbitLoopWindow = std::max(0.0, m_orbitLoopWindow - clampedDt);
+        if (m_orbitLoopWindow == 0.0)
+            m_lastOrbitSide = 0;
+    }
+    m_topArchChaseTimer = std::max(0.0, m_topArchChaseTimer - clampedDt);
     m_spinner.cooldown = std::max(0.0, m_spinner.cooldown - clampedDt);
     m_spinner.flash = std::max(0.0, m_spinner.flash - flashDecay);
     if (m_spinner.angularVel > 0.2) {

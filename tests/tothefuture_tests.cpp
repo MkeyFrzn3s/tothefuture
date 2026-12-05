@@ -536,6 +536,150 @@ private slots:
         QVERIFY(!backend.physics().balls().isEmpty());
         QVERIFY(backend.physics().balls().first().vx < -100.0);
         QVERIFY(backend.physics().balls().first().vy > 100.0);
+        // Safe Lab Shield must engage on exit!
+        QVERIFY(backend.ballSaveActive());
+    }
+
+    void docLabAwardsProgressivePointsCyclesStoryTipsAndFeedsLeftFlipperSafely() {
+        QTemporaryDir dir;
+        Backend backend(dir.filePath("doclab.json"), dir.path(), false);
+        backend.startGame();
+
+        // Simulate 3 separate visits to Doc's Lab in Chapter 1:
+        // must award progressive points (+25k, +50k, +75k), never repeat the same tip twice in a row,
+        // and clearly explain how to change years using the WARP ramp!
+        QStringList seenLine1;
+        bool mentionedWarp = false;
+        long long prevScore = 0;
+        for (int visit = 1; visit <= 3; ++visit) {
+            backend.handlePhysicsEvent({PhysicsEventType::ScientistMeeting, 0, 422, 566, 0.0});
+            const long long curScore = static_cast<long long>(std::llround(backend.score()));
+            QVERIFY2(curScore >= prevScore + 25000 * visit,
+                     qPrintable(QString("Visit %1 expected >= +%2, got delta=%3")
+                                    .arg(visit).arg(25000 * visit).arg(curScore - prevScore)));
+            prevScore = curScore;
+            const QString l1 = backend.scientistBriefingLine1();
+            const QString l2 = backend.scientistBriefingLine2();
+            QVERIFY(!seenLine1.contains(l1));
+            seenLine1.append(l1);
+            if (l1.contains("WARP", Qt::CaseInsensitive) || l2.contains("WARP", Qt::CaseInsensitive))
+                mentionedWarp = true;
+            QVERIFY(!backend.scientistBriefingReward().isEmpty());
+        }
+        QVERIFY2(mentionedWarp, "Doc's Lab briefings never explained how to change years via WARP!");
+
+        // Verify Time Portal Ramp cycles across all 3 eras:
+        // Shots 1-3 complete Chapter 1 (jumping to 1955 for Ch.2), then subsequent WARP
+        // shots cycle cleanly through 1955 -> 2085 -> 1985 -> 1955!
+        QCOMPARE(backend.timeEra(), QString("1985"));
+        backend.handlePhysicsEvent({PhysicsEventType::TimePortalRampShot, 1, 404, 354, 800.0});
+        QCOMPARE(backend.timeEra(), QString("1955"));
+        backend.handlePhysicsEvent({PhysicsEventType::TimePortalRampShot, 1, 404, 354, 800.0});
+        QCOMPARE(backend.timeEra(), QString("2085"));
+        backend.handlePhysicsEvent({PhysicsEventType::TimePortalRampShot, 1, 404, 354, 800.0});
+        QCOMPARE(backend.storyChapter(), 2); // Ch.1 completed -> arrived in 1955!
+        QCOMPARE(backend.timeEra(), QString("1955"));
+        backend.handlePhysicsEvent({PhysicsEventType::TimePortalRampShot, 1, 404, 354, 800.0});
+        QCOMPARE(backend.timeEra(), QString("2085"));
+        backend.handlePhysicsEvent({PhysicsEventType::TimePortalRampShot, 1, 404, 354, 800.0});
+        QCOMPARE(backend.timeEra(), QString("1985"));
+        backend.handlePhysicsEvent({PhysicsEventType::TimePortalRampShot, 1, 404, 354, 800.0});
+        QCOMPARE(backend.timeEra(), QString("1955"));
+
+        // Verify physical Doc Lab release ejects cleanly onto the left flipper blade (NEVER center drain!).
+        PinballPhysics phys;
+        PinballBall b;
+        b.id = 1;
+        b.x = phys.scientistHoleCenter().x();
+        b.y = phys.scientistHoleCenter().y();
+        b.lockedInScientistHole = true;
+        b.inPlungerLane = false;
+        phys.mutableBalls().append(b);
+        QVERIFY(phys.releaseScientistMeeting());
+
+        double xAtFlipperBand = -1.0;
+        for (int i = 0; i < 90; ++i) {
+            phys.step(1.0 / 60.0);
+            if (!phys.balls().isEmpty()) {
+                const auto &cur = phys.balls().first();
+                if (xAtFlipperBand < 0.0 && cur.y >= 855.0)
+                    xAtFlipperBand = cur.x;
+            }
+        }
+        QVERIFY2(xAtFlipperBand > 110.0 && xAtFlipperBand < 215.0,
+                 qPrintable(QString("Doc Lab exit missed left flipper safety zone! x@855=%1").arg(xAtFlipperBand)));
+    }
+
+    void physicsBidirectionalTopOrbitsScoreAndAvoidCenterDrain() {
+        // 1. Clockwise (Left -> Top Arch -> Right): must fire LeftOrbitPass + FullOrbitLoop,
+        //    light top-arch chase LEDs clockwise, score big, and channel down right side toward upper flipper!
+        {
+            QTemporaryDir dir;
+            Backend backend(dir.filePath("orb_cw.json"), dir.path(), false);
+            backend.startGame();
+            backend.mutablePhysics().clearBalls();
+
+            PinballBall cw;
+            cw.id = 1;
+            cw.x = 42.0;
+            cw.y = 260.0;
+            cw.vx = -20.0;
+            cw.vy = -1250.0;
+            cw.inPlungerLane = false;
+            backend.mutablePhysics().mutableBalls().append(cw);
+
+            bool fedRightUpperFlipper = false;
+            bool chaseActivated = false;
+            for (int i = 0; i < 150; ++i) {
+                backend.stepSimulation(1.0 / 60.0);
+                if (backend.physics().topArchChaseTimer() > 0.5 && backend.physics().topArchChaseDir() > 0)
+                    chaseActivated = true;
+                if (!backend.physics().balls().isEmpty()) {
+                    const auto &cur = backend.physics().balls().first();
+                    if (cur.x > 400.0 && cur.y > 350.0 && cur.y < 485.0)
+                        fedRightUpperFlipper = true;
+                }
+            }
+            QVERIFY2(chaseActivated, "Clockwise top orbit did not activate top-arch chase LEDs!");
+            QVERIFY2(backend.score() >= 100000,
+                     qPrintable(QString("Clockwise top loop scored too little: %1").arg(backend.score())));
+            QVERIFY2(fedRightUpperFlipper, "Fast clockwise top loop failed to feed the Upper-Right Flipper zone!");
+        }
+
+        // 2. Counter-Clockwise (Right -> Top Arch -> Left/F-L-X): must fire RightOrbitPass + FullOrbitLoop,
+        //    light top-arch chase LEDs counter-clockwise, score big, and drop into F-L-X / Bumpers!
+        {
+            QTemporaryDir dir;
+            Backend backend(dir.filePath("orb_ccw.json"), dir.path(), false);
+            backend.startGame();
+            backend.mutablePhysics().clearBalls();
+
+            PinballBall ccw;
+            ccw.id = 1;
+            ccw.x = 468.0;
+            ccw.y = 260.0;
+            ccw.vx = -120.0;
+            ccw.vy = -1050.0;
+            ccw.inPlungerLane = false;
+            backend.mutablePhysics().mutableBalls().append(ccw);
+
+            bool chaseActivated = false;
+            bool enteredUpperAction = false;
+            for (int i = 0; i < 150; ++i) {
+                backend.stepSimulation(1.0 / 60.0);
+                if (backend.physics().topArchChaseTimer() > 0.5 && backend.physics().topArchChaseDir() < 0)
+                    chaseActivated = true;
+                if (!backend.physics().balls().isEmpty()) {
+                    const auto &cur = backend.physics().balls().first();
+                    if (cur.x > 165.0 && cur.x < 355.0 && cur.y > 100.0 && cur.y < 310.0)
+                        enteredUpperAction = true;
+                }
+            }
+            QVERIFY2(chaseActivated, "Counter-clockwise top orbit did not activate reverse top-arch chase LEDs!");
+            QVERIFY2(backend.score() >= 90000,
+                     qPrintable(QString("Counter-clockwise top loop scored too little: %1").arg(backend.score())));
+            QVERIFY2(enteredUpperAction, "Counter-clockwise top orbit did not drop into F-L-X / Tesla Bumpers!");
+        }
     }
 
     void physicsFlipperRubberBouncesFastBallAndRollsSlowBall() {

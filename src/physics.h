@@ -136,6 +136,8 @@ enum class PhysicsEventType {
     UpperSectorCleared,
     SpinnerTick,
     LeftOrbitPass,
+    RightOrbitPass,
+    FullOrbitLoop,
     CybertruckRampShot,
     TimePortalRampShot,
     TimeWarpNodeHit,
@@ -223,6 +225,8 @@ public:
     double kickbackFlash() const { return m_kickbackFlash; }
     double leftSlingshotFlash() const { return m_slingFlash[0]; }
     double rightSlingshotFlash() const { return m_slingFlash[1]; }
+    double topArchChaseTimer() const { return m_topArchChaseTimer; }
+    int topArchChaseDir() const { return m_topArchChaseDir; }
     double shakeX() const { return m_shakeX; }
     double shakeY() const { return m_shakeY; }
 
@@ -260,7 +264,7 @@ private:
     QPointF m_saucerCenter{114.0, 246.0};
     double m_saucerRadius = 18.0;
     QPointF m_scientistHoleCenter{422.0, 566.0};
-    double m_scientistHoleRadius = 17.5;
+    double m_scientistHoleRadius = 21.0;
     double m_scientistCooldown = 0.0;
     double m_scientistGlow = 0.0;
     double m_scientistGraceTimer = 0.0;
@@ -274,6 +278,12 @@ private:
     double m_portalRampGlow = 0.0;
     double m_portalCooldown = 0.0;
     double m_orbitCooldown = 0.0;
+    double m_rightOrbitCooldown = 0.0;
+    double m_launchOrbitGrace = 0.0;
+    int m_lastOrbitSide = 0; // -1 = left, +1 = right
+    double m_orbitLoopWindow = 0.0;
+    double m_topArchChaseTimer = 0.0;
+    int m_topArchChaseDir = 1;
     double m_dropBankResetTimer = 0.0;
 
     bool m_leftPressed = false;

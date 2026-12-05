@@ -556,46 +556,184 @@ void DmdDisplayItem::drawCutscene(QPainter *p, const QRectF &r, const QString &c
     p->restore();
 }
 
+void DmdDisplayItem::drawLabStoryMonitor(QPainter *p, const QRectF &box, int chapter, double animT,
+                                         const QColor &amber, const QColor &cyan) const {
+    p->save();
+    p->setBrush(QColor("#070b14"));
+    p->setPen(QPen(QColor(cyan.red(), cyan.green(), cyan.blue(), 170), 1.3));
+    p->drawRoundedRect(box, 4.0, 4.0);
+
+    QPainterPath clip;
+    clip.addRoundedRect(box.adjusted(1.5, 1.5, -1.5, -1.5), 3.0, 3.0);
+    p->setClipPath(clip);
+
+    const double cx = box.center().x();
+    const double cy = box.center().y();
+    const double cycle = std::fmod(animT * 0.42, 1.0);
+
+    // Subtle oscilloscope gridlines inside the Lab story monitor.
+    p->setPen(QPen(QColor(cyan.red(), cyan.green(), cyan.blue(), 26), 0.8));
+    p->drawLine(QPointF(box.left(), cy), QPointF(box.right(), cy));
+    p->drawLine(QPointF(cx, box.top()), QPointF(cx, box.bottom()));
+
+    if (chapter == 1) {
+        // Chapter 1: 1985 Twin Pines Mall — Cybertruck tearing across synthwave asphalt at 88 MPH!
+        const double horizonY = box.top() + box.height() * 0.42;
+        p->setPen(QPen(QColor(cyan.red(), cyan.green(), cyan.blue(), 70), 0.9));
+        p->drawLine(QPointF(box.left(), horizonY), QPointF(box.right(), horizonY));
+        for (int i = -3; i <= 3; ++i)
+            p->drawLine(QPointF(cx + i * 9.0, horizonY), QPointF(cx + i * 32.0, box.bottom()));
+        const double tx = box.left() - 18.0 + (box.width() + 46.0) * cycle;
+        drawMiniCybertruck(p, tx, box.bottom() - 16.0, 0.86, amber, cyan, animT * 18.0, true);
+        QFont f("monospace");
+        f.setPixelSize(8);
+        f.setBold(true);
+        p->setFont(f);
+        p->setPen(amber);
+        p->drawText(QRectF(box.left() + 4.0, box.top() + 3.0, box.width() - 8.0, 11.0),
+                    Qt::AlignCenter, QStringLiteral("88 MPH TEST"));
+    } else if (chapter == 2) {
+        // Chapter 2: 1955 Lou's Cafe & Town Square — Clock Tower + pulsing Flux Y-Core rings!
+        drawMiniClockTower(p, box.left() + 24.0, box.bottom() - 4.0, box.height() - 14.0, amber, cyan, false, animT);
+        const QPointF fc(box.right() - 34.0, cy + 2.0);
+        for (int i = 0; i < 3; ++i) {
+            const double rad = std::fmod(animT * 24.0 + i * 11.0, 32.0);
+            QColor rc = amber;
+            rc.setAlphaF(qBound(0.0, 1.0 - rad / 32.0, 1.0));
+            p->setBrush(Qt::NoBrush);
+            p->setPen(QPen(rc, 1.6));
+            p->drawEllipse(fc, rad, rad * 0.82);
+        }
+        p->setPen(QPen(QColor("#ffffff"), 2.4, Qt::SolidLine, Qt::RoundCap));
+        p->drawLine(fc, fc + QPointF(-9.0, -8.0));
+        p->drawLine(fc, fc + QPointF(9.0, -8.0));
+        p->drawLine(fc, fc + QPointF(0.0, 11.0));
+        QFont f("monospace");
+        f.setPixelSize(8);
+        f.setBold(true);
+        p->setFont(f);
+        p->setPen(QColor("#FF9B1A"));
+        p->drawText(QRectF(box.left() + 4.0, box.top() + 3.0, box.width() - 8.0, 11.0),
+                    Qt::AlignRight | Qt::AlignVCenter, QStringLiteral("1955 CAFE"));
+    } else if (chapter == 3) {
+        // Chapter 3: Biff's Hoverboard Chase — neon hoverboard weaving over speed-wave chevrons!
+        for (int i = 0; i < 4; ++i) {
+            const double ax = box.right() - std::fmod(animT * 62.0 + i * 32.0, box.width() + 24.0);
+            QPolygonF ch;
+            ch << QPointF(ax + 7.0, cy + 4.0) << QPointF(ax, cy - 5.0) << QPointF(ax + 3.0, cy + 4.0) << QPointF(ax, cy + 13.0);
+            p->setBrush(QColor(255, 130, 0, 115));
+            p->setPen(Qt::NoPen);
+            p->drawPolygon(ch);
+        }
+        const double hx = box.left() + 18.0 + (box.width() - 36.0) * (0.5 + 0.45 * std::sin(animT * 1.9));
+        const double hy = cy + 3.0 + std::sin(animT * 5.2) * 7.0;
+        p->setPen(QPen(QColor("#ff3ea5"), 4.2, Qt::SolidLine, Qt::RoundCap));
+        p->drawLine(QPointF(hx - 16.0, hy + 2.0), QPointF(hx + 16.0, hy - 2.0));
+        p->setPen(QPen(cyan, 2.2, Qt::SolidLine, Qt::RoundCap));
+        p->drawLine(QPointF(hx - 11.0, hy + 7.0), QPointF(hx + 10.0, hy + 4.0));
+        p->setBrush(amber);
+        p->setPen(Qt::NoPen);
+        p->drawEllipse(QPointF(hx, hy - 8.0), 4.2, 4.2);
+        QFont f("monospace");
+        f.setPixelSize(8);
+        f.setBold(true);
+        p->setFont(f);
+        p->setPen(QColor("#ff66c4"));
+        p->drawText(QRectF(box.left() + 4.0, box.top() + 3.0, box.width() - 8.0, 11.0),
+                    Qt::AlignCenter, QStringLiteral("HOVER CHASE"));
+    } else if (chapter == 4) {
+        // Chapter 4: Enchantment Under the Sea Dance — pulsing soundwave rings + guitar/starburst!
+        const QPointF sc(cx, cy + 4.0);
+        for (int i = 0; i < 4; ++i) {
+            const double rad = std::fmod(animT * 26.0 + i * 10.0, 42.0);
+            QColor rc = (i % 2 == 0) ? cyan : amber;
+            rc.setAlphaF(qBound(0.0, 1.0 - rad / 42.0, 1.0));
+            p->setBrush(Qt::NoBrush);
+            p->setPen(QPen(rc, 1.7));
+            p->drawEllipse(sc, rad, rad * 0.62);
+        }
+        // Stylized electric guitar bolt silhouette rocking to the beat.
+        const double tilt = std::sin(animT * 5.0) * 6.0;
+        p->setPen(QPen(amber, 3.0, Qt::SolidLine, Qt::RoundCap));
+        p->drawLine(QPointF(cx - 18.0, cy + 12.0 + tilt * 0.3), QPointF(cx + 18.0, cy - 8.0 - tilt * 0.3));
+        p->setBrush(QColor("#ff4d4d"));
+        p->setPen(QPen(QColor("#ffffff"), 1.0));
+        p->drawEllipse(QPointF(cx - 12.0, cy + 8.0 + tilt * 0.2), 7.5, 5.5);
+        QFont f("monospace");
+        f.setPixelSize(8);
+        f.setBold(true);
+        p->setFont(f);
+        p->setPen(amber);
+        p->drawText(QRectF(box.left() + 4.0, box.top() + 3.0, box.width() - 8.0, 11.0),
+                    Qt::AlignCenter, QStringLiteral("SEA DANCE"));
+    } else {
+        // Chapter 5: 10:04 PM Clock Tower Storm — live lightning strikes + 3 orbiting steel balls!
+        const bool strike = std::sin(animT * 8.5) > -0.1;
+        drawMiniClockTower(p, cx - 18.0, box.bottom() - 3.0, box.height() - 12.0, amber, cyan, strike, animT);
+        for (int b = 0; b < 3; ++b) {
+            const double ang = animT * 2.8 + b * 2.094;
+            const double bx = cx + 22.0 + std::cos(ang) * 18.0;
+            const double by = cy + 4.0 + std::sin(ang) * 16.0;
+            p->setBrush(b == 0 ? amber : QColor("#eef6ff"));
+            p->setPen(QPen(cyan, 1.0));
+            p->drawEllipse(QPointF(bx, by), 4.0, 4.0);
+        }
+        QFont f("monospace");
+        f.setPixelSize(8);
+        f.setBold(true);
+        p->setFont(f);
+        p->setPen(strike ? QColor("#ffffff") : cyan);
+        p->drawText(QRectF(box.left() + 4.0, box.top() + 3.0, box.width() - 8.0, 11.0),
+                    Qt::AlignRight | Qt::AlignVCenter, QStringLiteral("10:04 PM"));
+    }
+
+    p->restore();
+}
+
 void DmdDisplayItem::drawScientistBriefing(QPainter *p, const QRectF &r, const QColor &amber, const QColor &cyan) const {
     if (!m_backend)
         return;
 
-    const double pulse = 0.5 + 0.5 * std::sin(m_backend->fluxPulse() * 3.2);
+    const double animT = m_backend->fluxPulse();
+    const double pulse = 0.5 + 0.5 * std::sin(animT * 3.2);
+    const QColor eraCol = m_backend->timeEra() == "2085" ? cyan
+                        : m_backend->timeEra() == "1955" ? QColor("#FF9B1A")
+                                                         : amber;
     p->save();
 
     // Subtle cyan lab-console phosphor glow behind the scientist portrait.
-    QRadialGradient bg(r.left() + 44.0, r.center().y(), 64.0);
+    QRadialGradient bg(r.left() + 44.0, r.center().y(), 72.0);
     QColor g0 = cyan;
     g0.setAlpha(static_cast<int>(45 + 35 * pulse));
     bg.setColorAt(0.0, g0);
     bg.setColorAt(1.0, Qt::transparent);
     p->fillRect(r, bg);
 
-    // 1. Left retro-DMD Scientist ("Doc") portrait frame with spiky hair & glowing goggles!
-    const QRectF frame(r.left() + 6.0, r.top() + 6.0, 68.0, r.height() - 12.0);
+    // 1. Left retro-DMD Scientist ("Doc") portrait frame with spiky hair, goggles & live Era badge!
+    const QRectF frame(r.left() + 5.0, r.top() + 5.0, 64.0, r.height() - 10.0);
     p->setBrush(QColor("#0a101b"));
-    p->setPen(QPen(cyan, 1.5));
+    p->setPen(QPen(cyan, 1.4));
     p->drawRoundedRect(frame, 4.0, 4.0);
 
     const double sx = frame.center().x();
-    const double sy = frame.center().y() + 2.0;
+    const double sy = frame.center().y() - 3.0;
 
     // Wild spiky white scientist hair radiating around head.
-    p->setPen(QPen(QColor("#eef6ff"), 2.4, Qt::SolidLine, Qt::RoundCap));
+    p->setPen(QPen(QColor("#eef6ff"), 2.2, Qt::SolidLine, Qt::RoundCap));
     for (int i = -4; i <= 4; ++i) {
         const double ang = -M_PI * 0.5 + i * 0.34;
-        const double rIn = 11.0;
-        const double rOut = 21.0 + (std::abs(i) % 2 == 0 ? 3.5 : 0.0);
+        const double rIn = 10.0;
+        const double rOut = 19.0 + (std::abs(i) % 2 == 0 ? 3.2 : 0.0);
         p->drawLine(QPointF(sx + std::cos(ang) * rIn, sy - 4.0 + std::sin(ang) * rIn),
                     QPointF(sx + std::cos(ang) * rOut, sy - 4.0 + std::sin(ang) * rOut));
     }
 
     // Lab coat collar & shoulders.
     QPainterPath coat;
-    coat.moveTo(sx - 20.0, frame.bottom() - 2.0);
-    coat.lineTo(sx - 12.0, sy + 12.0);
-    coat.lineTo(sx + 12.0, sy + 12.0);
-    coat.lineTo(sx + 20.0, frame.bottom() - 2.0);
+    coat.moveTo(sx - 18.0, frame.bottom() - 14.0);
+    coat.lineTo(sx - 11.0, sy + 10.0);
+    coat.lineTo(sx + 11.0, sy + 10.0);
+    coat.lineTo(sx + 18.0, frame.bottom() - 14.0);
     coat.closeSubpath();
     p->setBrush(QColor("#d5e2f2"));
     p->setPen(QPen(QColor("#384a64"), 1.0));
@@ -604,56 +742,95 @@ void DmdDisplayItem::drawScientistBriefing(QPainter *p, const QRectF &r, const Q
     // Head silhouette.
     p->setBrush(QColor("#e8b892"));
     p->setPen(QPen(QColor("#1c2432"), 1.0));
-    p->drawEllipse(QPointF(sx, sy - 2.0), 11.5, 13.5);
+    p->drawEllipse(QPointF(sx, sy - 2.0), 10.5, 12.2);
 
     // Glowing cyan/amber lab goggles over eyes!
-    p->setPen(QPen(QColor("#3a4a62"), 2.0));
-    p->drawLine(QPointF(sx - 12.0, sy - 5.0), QPointF(sx + 12.0, sy - 5.0));
+    p->setPen(QPen(QColor("#3a4a62"), 1.8));
+    p->drawLine(QPointF(sx - 11.0, sy - 5.0), QPointF(sx + 11.0, sy - 5.0));
     p->setBrush(pulse > 0.5 ? cyan : amber);
-    p->setPen(QPen(QColor("#eef6ff"), 1.2));
-    p->drawEllipse(QPointF(sx - 4.8, sy - 5.0), 4.2, 3.6);
-    p->drawEllipse(QPointF(sx + 4.8, sy - 5.0), 4.2, 3.6);
+    p->setPen(QPen(QColor("#eef6ff"), 1.1));
+    p->drawEllipse(QPointF(sx - 4.4, sy - 5.0), 3.9, 3.3);
+    p->drawEllipse(QPointF(sx + 4.4, sy - 5.0), 3.9, 3.3);
 
     // Animated talking mouth.
     p->setBrush(QColor("#1a1f2c"));
     p->setPen(Qt::NoPen);
-    p->drawEllipse(QPointF(sx, sy + 5.2), 3.6, 1.4 + 1.4 * pulse);
+    p->drawEllipse(QPointF(sx, sy + 4.8), 3.4, 1.3 + 1.4 * pulse);
 
-    // 2. Right side: Crisp mission briefing text & flipper resume prompt!
-    const QRectF textArea(frame.right() + 8.0, r.top() + 4.0, r.right() - frame.right() - 14.0, r.height() - 8.0);
+    // Crisp live Era Year pill pinned at bottom of Doc's monitor frame.
+    const QRectF eraBox(frame.left() + 4.0, frame.bottom() - 14.0, frame.width() - 8.0, 11.5);
+    p->setBrush(QColor(eraCol.red(), eraCol.green(), eraCol.blue(), 42));
+    p->setPen(QPen(eraCol, 1.0));
+    p->drawRoundedRect(eraBox, 2.5, 2.5);
+    QFont eraF("monospace");
+    eraF.setPixelSize(8);
+    eraF.setBold(true);
+    p->setFont(eraF);
+    p->setPen(eraCol.lighter(125));
+    p->drawText(eraBox, Qt::AlignCenter, QString("ERA %1").arg(m_backend->timeEra()));
 
+    // 2. Right Animated Story Monitor (live chapter cutscene right inside Doc's Lab!).
+    const bool showMonitor = r.width() >= 420.0;
+    const double monW = showMonitor ? qBound(104.0, r.width() * 0.22, 134.0) : 0.0;
+    if (showMonitor) {
+        const QRectF monBox(r.right() - monW - 5.0, r.top() + 5.0, monW, r.height() - 10.0);
+        drawLabStoryMonitor(p, monBox, m_backend->storyChapter(), animT, amber, cyan);
+    }
+
+    // 3. Center Story Briefing & Lab Reward Readout + Flipper Resume Bar!
+    const double textRight = showMonitor ? (r.right() - monW - 11.0) : (r.right() - 7.0);
+    const QRectF textArea(frame.right() + 7.0, r.top() + 4.0, std::max(120.0, textRight - frame.right() - 7.0), r.height() - 8.0);
+
+    // Header row: Chapter/Era title on left + glowing Lab Bonus/Perk pill on right!
     QFont titleF("monospace");
-    titleF.setPixelSize(11);
+    titleF.setPixelSize(10);
     titleF.setBold(true);
     p->setFont(titleF);
     p->setPen(amber);
-    p->drawText(QRectF(textArea.left(), textArea.top(), textArea.width(), 15.0),
+    const QString rewardStr = m_backend->scientistBriefingReward();
+    const double titleW = rewardStr.isEmpty() ? textArea.width() : textArea.width() * 0.48;
+    p->drawText(QRectF(textArea.left(), textArea.top(), titleW, 14.0),
                 Qt::AlignLeft | Qt::AlignVCenter, m_backend->scientistBriefingTitle());
 
+    if (!rewardStr.isEmpty()) {
+        const QRectF rewBox(textArea.left() + titleW + 2.0, textArea.top(), textArea.width() - titleW - 2.0, 14.0);
+        p->setBrush(QColor(56, 255, 138, 36));
+        p->setPen(QPen(QColor("#38FF8A"), 1.0));
+        p->drawRoundedRect(rewBox, 2.5, 2.5);
+        QFont rewF("monospace");
+        rewF.setPixelSize(8);
+        rewF.setBold(true);
+        p->setFont(rewF);
+        p->setPen(QColor("#8BFFBA"));
+        p->drawText(rewBox.adjusted(3.0, 0.0, -3.0, 0.0), Qt::AlignCenter, rewardStr);
+    }
+
+    // Story narrative beat (Line 1).
     QFont bodyF("monospace");
     bodyF.setPixelSize(10);
     bodyF.setBold(true);
     p->setFont(bodyF);
     p->setPen(QColor("#ffffff"));
-    p->drawText(QRectF(textArea.left(), textArea.top() + 16.0, textArea.width(), 24.0),
+    p->drawText(QRectF(textArea.left(), textArea.top() + 16.0, textArea.width(), 22.0),
                 Qt::AlignLeft | Qt::AlignVCenter | Qt::TextWordWrap, m_backend->scientistBriefingLine1());
 
+    // Actionable shot / year-change tip (Line 2).
     QFont tipF("monospace");
     tipF.setPixelSize(9);
     tipF.setBold(true);
     p->setFont(tipF);
     p->setPen(cyan);
-    p->drawText(QRectF(textArea.left(), textArea.top() + 41.0, textArea.width(), 18.0),
+    p->drawText(QRectF(textArea.left(), textArea.top() + 39.0, textArea.width(), 19.0),
                 Qt::AlignLeft | Qt::AlignVCenter | Qt::TextWordWrap, m_backend->scientistBriefingLine2());
 
     // Pulsing bottom resume bar.
-    const QRectF resumeBar(textArea.left(), textArea.bottom() - 16.0, textArea.width(), 16.0);
+    const QRectF resumeBar(textArea.left(), textArea.bottom() - 15.0, textArea.width(), 15.0);
     p->setBrush(QColor(amber.red(), amber.green(), amber.blue(), static_cast<int>(28 + 42 * pulse)));
     p->setPen(QPen(amber, 1.1));
     p->drawRoundedRect(resumeBar, 3.0, 3.0);
     p->setFont(titleF);
     p->setPen(pulse > 0.45 ? QColor("#ffffff") : amber);
-    p->drawText(resumeBar, Qt::AlignCenter, QStringLiteral("▶  MOVE ANY FLIPPER TO RESUME"));
+    p->drawText(resumeBar, Qt::AlignCenter, QStringLiteral("▶  MOVE ANY FLIPPER TO RESUME (SAFE FEED)"));
 
     p->restore();
 }

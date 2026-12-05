@@ -90,6 +90,9 @@ public:
     QString scientistBriefingTitle() const;
     QString scientistBriefingLine1() const;
     QString scientistBriefingLine2() const;
+    QString scientistBriefingReward() const;
+    int labVisits() const { return m_labVisits; }
+    long long lastLabBonus() const { return m_lastLabBonus; }
     QString bannerTitle() const { return m_bannerTitle; }
     QString bannerSubtitle() const { return m_bannerSubtitle; }
     bool bannerVisible() const { return m_bannerTimer > 0.0; }
@@ -179,6 +182,7 @@ private:
     void handleBallDrained();
     void serveNextBall();
     void applyNudge(double dx, double dy);
+    bool releaseDocLab();
 
     PinballPhysics m_physics;
     AudioEngine m_audio;
@@ -217,6 +221,9 @@ private:
     double m_ballSaveTimer = 0.0;
     double m_skillShotTimer = 0.0;
     double m_nextBallDelay = 0.0;
+    int m_labVisits = 0;
+    long long m_lastLabBonus = 0;
+    QString m_labPerkText;
 
     bool m_tilted = false;
     int m_tiltWarnings = 0;
