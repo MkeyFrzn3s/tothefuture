@@ -251,8 +251,9 @@ void DmdDisplayItem::drawScoreboard(QPainter *p, const QRectF &r, const QColor &
     p->setFont(tinyFont);
     const QString hiStr = QLocale().toString(static_cast<qlonglong>(std::llround(m_backend->highScore())));
     p->setPen(QColor("#8ea3bf"));
-    p->drawText(QRectF(r.left() + 12.0, r.top() + 42.0, r.width() * 0.52, 14.0),
-                Qt::AlignLeft | Qt::AlignVCenter, QString("HI %1  •  %2x BONUS").arg(hiStr).arg(m_backend->bonusMultiplier()));
+    p->drawText(QRectF(r.left() + 12.0, r.top() + 42.0, r.width() * 0.64, 14.0),
+                Qt::AlignLeft | Qt::AlignVCenter,
+                QString("HI %1  •  %2x BONUS  •  %3").arg(hiStr).arg(m_backend->bonusMultiplier()).arg(m_backend->eraPerkSummary()));
 
     // 2. Right Arcade Cluster: Glowing Chrome Ball Rack + Era + MPH Speedometer!
     const double rightX = r.right() - 10.0;
@@ -333,10 +334,20 @@ void DmdDisplayItem::drawScoreboard(QPainter *p, const QRectF &r, const QColor &
     missionFont.setPixelSize(10);
     missionFont.setBold(true);
     p->setFont(missionFont);
-    const QString missionText = m_backend->ballInPlunger()
-                                    ? QString("▶ %1").arg(tr("HOLD SPACE / PULL STICK TO LAUNCH"))
-                                    : QString("%1  •  %2").arg(m_backend->storyTitle().toUpper(), m_backend->storyObjective());
-    p->setPen(m_backend->ballInPlunger() ? (pulse > 0.45 ? amber : QColor("#ffffff")) : QColor("#e6effc"));
+    QString missionText;
+    QColor missionCol("#e6effc");
+    if (m_backend->ballInPlunger()) {
+        missionText = QString("▶ %1").arg(tr("HOLD SPACE / PULL STICK TO LAUNCH"));
+        missionCol = pulse > 0.45 ? amber : QColor("#ffffff");
+    } else if (m_backend->hurryUpActive()) {
+        const QString hv = QLocale().toString(static_cast<qlonglong>(m_backend->hurryUpValue()));
+        const QString tgt = (m_backend->hurryUpTarget() == 0) ? tr("CYBER RAMP") : tr("CLOCK LOCK");
+        missionText = QString("⚡ HURRY-UP: %1  ->  SHOOT %2!").arg(hv, tgt);
+        missionCol = pulse > 0.45 ? QColor("#FF9B1A") : QColor("#ffffff");
+    } else {
+        missionText = QString("%1  •  %2").arg(m_backend->storyTitle().toUpper(), m_backend->storyObjective());
+    }
+    p->setPen(missionCol);
     p->drawText(barRect.adjusted(6.0, 0.0, -6.0, 0.0), Qt::AlignVCenter | Qt::AlignLeft, missionText);
 
     p->restore();
@@ -823,14 +834,28 @@ void DmdDisplayItem::drawScientistBriefing(QPainter *p, const QRectF &r, const Q
     p->drawText(QRectF(textArea.left(), textArea.top() + 39.0, textArea.width(), 19.0),
                 Qt::AlignLeft | Qt::AlignVCenter | Qt::TextWordWrap, m_backend->scientistBriefingLine2());
 
-    // Pulsing bottom resume bar.
-    const QRectF resumeBar(textArea.left(), textArea.bottom() - 15.0, textArea.width(), 15.0);
-    p->setBrush(QColor(amber.red(), amber.green(), amber.blue(), static_cast<int>(28 + 42 * pulse)));
+    // Interactive Two-Flipper Choice Bar (Left Flipper = Safe Perk, Right Flipper = Tactical Boost!).
+    const double gap = 5.0;
+    const double halfW = (textArea.width() - gap) * 0.5;
+    const QRectF leftChoice(textArea.left(), textArea.bottom() - 15.0, halfW, 15.0);
+    const QRectF rightChoice(leftChoice.right() + gap, textArea.bottom() - 15.0, halfW, 15.0);
+
+    QFont choiceF("monospace");
+    choiceF.setPixelSize(8);
+    choiceF.setBold(true);
+    p->setFont(choiceF);
+
+    p->setBrush(QColor(amber.red(), amber.green(), amber.blue(), static_cast<int>(28 + 36 * pulse)));
     p->setPen(QPen(amber, 1.1));
-    p->drawRoundedRect(resumeBar, 3.0, 3.0);
-    p->setFont(titleF);
+    p->drawRoundedRect(leftChoice, 3.0, 3.0);
     p->setPen(pulse > 0.45 ? QColor("#ffffff") : amber);
-    p->drawText(resumeBar, Qt::AlignCenter, QStringLiteral("▶  MOVE ANY FLIPPER TO RESUME (SAFE FEED)"));
+    p->drawText(leftChoice, Qt::AlignCenter, QStringLiteral("◀ L: KICKBACK / +1X"));
+
+    p->setBrush(QColor(cyan.red(), cyan.green(), cyan.blue(), static_cast<int>(28 + 36 * (1.0 - pulse))));
+    p->setPen(QPen(cyan, 1.1));
+    p->drawRoundedRect(rightChoice, 3.0, 3.0);
+    p->setPen(pulse <= 0.45 ? QColor("#ffffff") : cyan);
+    p->drawText(rightChoice, Qt::AlignCenter, QStringLiteral("R: HURRY-UP / SPOT ▶"));
 
     p->restore();
 }

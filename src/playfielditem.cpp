@@ -2585,6 +2585,57 @@ void PlayfieldItem::paint(QPainter *p) {
 
         drawArrowInsert(p, {274.0, 442.0}, 0.0, 9.0, accent, flxWave0);
         drawArrowInsert(p, {274.0, 384.0}, 0.0, 9.4, cyan, flxWave1);
+
+        // Upper-Right Flipper 4-Play Visual Clarity:
+        // 1) Glowing cyan LOOP chevron in the open cross-lane between Clock Tower & Cyber Ramp!
+        bool ballNearUpper = false;
+        for (const auto &b : phys.balls()) {
+            if (!b.inPlungerLane && !b.onRamp && b.x > 375.0 && b.y > 335.0 && b.y < 515.0) {
+                ballNearUpper = true;
+                break;
+            }
+        }
+        const double loopLit = ballNearUpper ? 1.0 : (0.32 + 0.50 * flxWave0);
+        drawArrowInsert(p, {88.0, 316.0}, -54.0, 9.2, cyan, loopLit);
+        drawPillInsert(p, QRectF(72.0, 297.0, 40.0, 11.5), cyan, loopLit * 0.85, QStringLiteral("LOOP"));
+
+        // 2) Live 4-Play fan sightlines glowing softly when a ball enters the Upper-Right Flipper!
+        if (ballNearUpper || m_backend->upperShotActive()) {
+            const double sAlpha = ballNearUpper ? (0.45 + 0.35 * flxWave0) : 0.25;
+            const QPointF targets[4] = {
+                {159.0, 299.0}, // Play 1: Spinner -> Clock Lock
+                {88.0,  316.0}, // Play 2: Upper Cross-Loop
+                {116.0, 376.0}, // Play 3: Cybertruck Ramp
+                {130.0, 438.0}  // Play 4: G-P-U / angled 1-9-5
+            };
+            const QColor cols[4] = {cyan, cyan, accent, accent};
+            p->save();
+            for (int i = 0; i < 4; ++i) {
+                const QPointF origin(408.0, 476.0);
+                QColor lc = cols[i];
+                lc.setAlphaF(sAlpha * 0.55);
+                p->setPen(QPen(lc, 1.8, Qt::DotLine, Qt::RoundCap));
+                p->drawLine(origin, targets[i]);
+            }
+            p->restore();
+        }
+    }
+
+    // 88 MPH Lightning Hurry-Up pulsing target beacon (alternating Cyber Ramp / Clock Lock)!
+    if (m_backend->hurryUpActive()) {
+        const double hp = 0.5 + 0.5 * std::sin(m_backend->fluxPulse() * 5.2);
+        const QPointF hPos = (m_backend->hurryUpTarget() == 0) ? QPointF(108.0, 380.0) : phys.saucerCenter();
+        QRadialGradient hg(hPos, 46.0);
+        hg.setColorAt(0.0, QColor(255, 130, 0, static_cast<int>(90 + 115 * hp)));
+        hg.setColorAt(1.0, Qt::transparent);
+        p->setBrush(hg);
+        p->setPen(Qt::NoPen);
+        p->drawEllipse(hPos, 46.0, 46.0);
+        p->setBrush(Qt::NoBrush);
+        p->setPen(QPen(QColor("#FF7A00"), 2.4));
+        p->drawEllipse(hPos, 24.0 + 7.0 * hp, 24.0 + 7.0 * hp);
+        drawPillInsert(p, QRectF(hPos.x() - 32.0, hPos.y() - 38.0, 64.0, 12.5), QColor("#FF7A00"), 0.75 + 0.25 * hp,
+                       QStringLiteral("HURRY UP"));
     }
 
     // Top F-L-X Rollover backlit jewel lens inserts!
@@ -2595,8 +2646,9 @@ void PlayfieldItem::paint(QPainter *p) {
     {
         const QPointF sc = phys.saucerCenter();
         const double sr = phys.saucerRadius();
-        const bool urgent = m_backend->storyChapter() == 5 && !m_backend->multiballActive();
-        const double pulse = urgent ? (0.5 + 0.5 * std::sin(m_backend->fluxPulse() * 3.0)) : phys.saucerGlow();
+        const bool urgent = (m_backend->storyChapter() == 5 && !m_backend->multiballActive()) ||
+                            m_backend->superJackpotLit();
+        const double pulse = urgent ? (0.5 + 0.5 * std::sin(m_backend->fluxPulse() * 3.8)) : phys.saucerGlow();
 
         if (pulse > 0.02 || urgent) {
             QRadialGradient sg(sc, sr * 1.9);
@@ -2619,7 +2671,7 @@ void PlayfieldItem::paint(QPainter *p) {
 
         drawPillInsert(p, QRectF(sc.x() - 32.0, sc.y() + sr + 4.0, 64.0, 14.0),
                        urgent ? cyan : accent, urgent ? (0.5 + 0.5 * pulse) : (0.28 + phys.saucerGlow() * 0.7),
-                       QStringLiteral("LOCK"));
+                       m_backend->superJackpotLit() ? QStringLiteral("SUPER JP") : QStringLiteral("LOCK"));
     }
 
     // Scientist Meeting Hole below the upper-right flipper ("DOC LAB" — pauses ball for DMD briefing!).

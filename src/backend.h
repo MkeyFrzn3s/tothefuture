@@ -84,7 +84,13 @@ public:
     QString storyTitle() const;
     QString storyObjective() const;
     QString timeEra() const { return m_timeEra; }
+    QString eraPerkSummary() const;
     bool eraWarpActive() const { return m_eraWarpTimer > 0.0; }
+    bool hurryUpActive() const { return m_hurryUpTimer > 0.0; }
+    long long hurryUpValue() const { return m_hurryUpValue; }
+    int hurryUpTarget() const { return m_hurryUpTarget; } // 0 = Cybertruck Ramp, 1 = Clock Tower Lock
+    bool superJackpotLit() const { return m_storyChapter == 5 && m_multiballActive && m_storyProgress >= 3; }
+    bool upperShotActive() const { return m_upperShotTimer > 0.0; }
     int ballsInPlay() const { return m_physics.balls().size(); }
     bool multiballActive() const { return m_multiballActive; }
     bool ballSaveActive() const { return m_ballSaveTimer > 0.0; }
@@ -185,10 +191,14 @@ private:
     void advanceStoryProgress(int amount = 1);
     void completeCurrentChapter();
     void startClockTowerMultiball();
+    void startMiniMultiball(const QString &reason);
+    void startHurryUp();
+    bool collectHurryUp(int targetId);
+    void spotDropTargetForStory();
     void handleBallDrained();
     void serveNextBall();
     void applyNudge(double dx, double dy);
-    bool releaseDocLab();
+    bool releaseDocLab(bool rightChoice = false);
     void logTelemetryLine(const QString &jsonLine, bool flushNow = false);
     void logTelemetryInput(const char *what, double val);
     void logTelemetryPhysics(const PhysicsEvent &ev);
@@ -233,6 +243,12 @@ private:
     int m_labVisits = 0;
     long long m_lastLabBonus = 0;
     QString m_labPerkText;
+    int m_gpuClearCount = 0;
+    double m_upperShotTimer = 0.0;
+    int m_upperLoopStreak = 0;
+    double m_hurryUpTimer = 0.0;
+    long long m_hurryUpValue = 0;
+    int m_hurryUpTarget = 0;
 
     bool m_tilted = false;
     int m_tiltWarnings = 0;

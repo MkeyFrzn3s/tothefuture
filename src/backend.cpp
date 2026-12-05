@@ -120,9 +120,17 @@ int Backend::storyTarget() const {
     case 2: return 11; // 3 drop targets + 8 bumpers
     case 3: return 4;  // 4 Bully targets or orbits
     case 4: return 3;  // 3 Upper-Flipper Cybertruck ramp shots
-    case 5: return 3;  // 3 Clock Tower Multiball Jackpots
+    case 5: return 4;  // 3 Multiball Jackpots + 1.21 GW Super Jackpot finish!
     default: return 3;
     }
+}
+
+QString Backend::eraPerkSummary() const {
+    if (m_timeEra == "1955")
+        return tr("2X BUMP & 1-9-5");
+    if (m_timeEra == "2085")
+        return tr("2X RAMP & UPPER");
+    return tr("2X LOOPS & 88 MPH");
 }
 
 QString Backend::storyTitle() const {
@@ -138,14 +146,16 @@ QString Backend::storyTitle() const {
 
 QString Backend::storyObjective() const {
     switch (m_storyChapter) {
-    case 1: return tr("Hit Cybertruck Ramp or Left Orbit (%1/%2)").arg(m_storyProgress).arg(storyTarget());
-    case 2: return tr("Clear Flux Targets & Tesla Bumpers (%1/%2)").arg(m_storyProgress).arg(storyTarget());
+    case 1: return tr("Hit Cybertruck Ramp or Orbits (%1/%2)").arg(m_storyProgress).arg(storyTarget());
+    case 2: return tr("1-9-5 Targets (%1/3) • Bumpers (%2/8)").arg(m_chapter2DropCount).arg(m_chapter2BumperCount);
     case 3: return tr("Hit Bully Targets or Orbits (%1/%2)").arg(m_storyProgress).arg(storyTarget());
-    case 4: return tr("Shoot Cybertruck Ramp with Upper Flipper (%1/%2)").arg(m_storyProgress).arg(storyTarget());
+    case 4: return tr("Upper-Flipper Cyber Ramp (%1/%2)").arg(m_storyProgress).arg(storyTarget());
     case 5:
         if (!m_multiballActive)
-            return tr("Hit Clock Tower Lock to start 3-Ball Multiball");
-        return tr("Score 1.21 GW Jackpots on Ramp or Orbit (%1/%2)").arg(m_storyProgress).arg(storyTarget());
+            return tr("Hit Clock Tower Lock for 3-Ball Multiball");
+        if (m_storyProgress >= 3)
+            return tr("SUPER JACKPOT LIT! Shoot Clock Lock or WARP!");
+        return tr("Score 1.21 GW Jackpots (%1/3)").arg(m_storyProgress);
     default:
         return {};
     }
@@ -276,6 +286,12 @@ void Backend::startGame() {
     m_labVisits = 0;
     m_lastLabBonus = 0;
     m_labPerkText.clear();
+    m_gpuClearCount = 0;
+    m_upperShotTimer = 0.0;
+    m_upperLoopStreak = 0;
+    m_hurryUpTimer = 0.0;
+    m_hurryUpValue = 0;
+    m_hurryUpTarget = 0;
     m_lightningFlash = 0.0;
     m_timeJumpFlash = 0.0;
     m_orbitStreak = 0;
@@ -320,16 +336,36 @@ void Backend::togglePause() {
     }
 }
 
-bool Backend::releaseDocLab() {
+bool Backend::releaseDocLab(bool rightChoice) {
     if (!m_physics.isScientistMeetingActive())
         return false;
     if (!m_physics.releaseScientistMeeting())
         return false;
     // Grant a brief 2.5s Lab Shield on exit so visiting Doc's Lab is always safe!
     m_ballSaveTimer = std::max(m_ballSaveTimer, 2.5);
-    m_audio.playSfx(SoundEffect::Launch, 0.72f, 1.12f);
+    if (rightChoice) {
+        // Right Flipper: Tactical Boost — spots a Ch.2/Ch.3 target AND triggers an 88 MPH Hurry-Up!
+        if (m_storyChapter == 2 && m_chapter2DropCount < 3) {
+            spotDropTargetForStory();
+        } else if (m_storyChapter == 3) {
+            advanceStoryProgress(1);
+        }
+        startHurryUp();
+        showBanner(tr("DOC'S TACTICAL BOOST!"),
+                   tr("Hurry-Up Lit + Lab Shield!"), 2.2);
+    } else {
+        // Left Flipper: Defensive Safe Perk — relight Kickback or +1x Bonus Multiplier!
+        if (!m_physics.kickbackLit()) {
+            m_physics.setKickbackLit(true);
+            showBanner(tr("DOC'S SAFE PERK!"), tr("Left Kickback Lit + Lab Shield"), 2.0);
+        } else if (m_bonusMultiplier < 8) {
+            m_bonusMultiplier = std::min(8, m_bonusMultiplier + 1);
+            showBanner(tr("DOC'S SAFE PERK!"), tr("%1x Bonus Multiplier + Lab Shield").arg(m_bonusMultiplier), 2.0);
+        }
+    }
+    m_audio.playSfx(SoundEffect::Launch, 0.72f, rightChoice ? 1.22f : 1.10f);
     m_gamepad.rumble(0.28f, 0.45f, 80);
-    logTelemetryInput("doc_release", 1.0);
+    logTelemetryInput("doc_release", rightChoice ? 2.0 : 1.0);
     emit hudChanged();
     return true;
 }
@@ -338,7 +374,7 @@ void Backend::setLeftFlipper(bool pressed) {
     if (m_gameState != "playing")
         return;
     if (pressed && !m_leftHeld && m_physics.isScientistMeetingActive())
-        releaseDocLab();
+        releaseDocLab(false);
     if (pressed != m_leftHeld) {
         m_leftHeld = pressed;
         logTelemetryInput("L_flip", pressed ? 1.0 : 0.0);
@@ -352,7 +388,7 @@ void Backend::setRightFlipper(bool pressed) {
     if (m_gameState != "playing")
         return;
     if (pressed && !m_rightHeld && m_physics.isScientistMeetingActive())
-        releaseDocLab();
+        releaseDocLab(true);
     if (pressed != m_rightHeld) {
         m_rightHeld = pressed;
         logTelemetryInput("R_flip", pressed ? 1.0 : 0.0);
@@ -511,7 +547,8 @@ void Backend::awardPoints(long long basePoints, bool applyPlayfieldMult) {
     const int mult = applyPlayfieldMult ? std::max(1, m_playfieldMultiplier) : 1;
     const long long delta = basePoints * mult;
     m_score += delta;
-    m_ballBonus += std::max(250LL, basePoints / 5);
+    // Keep end-of-ball bonus rewarding (~15-20% of score) without overshadowing active play!
+    m_ballBonus = std::min(750000LL, m_ballBonus + std::max(200LL, basePoints / 12));
 
     if (m_score >= m_nextExtraBallScore) {
         // Advance past the current score exponentially so one huge jackpot
@@ -542,16 +579,66 @@ void Backend::triggerDmdClip(const QString &clip, const QString &title, const QS
 }
 
 void Backend::boostSpeed(double deltaMph) {
-    m_speedMph = qBound(0.0, m_speedMph + deltaMph, 88.0);
+    // 1985 Present Era supercharges 88 MPH buildup by +35%!
+    const double scaled = (m_timeEra == "1985") ? (deltaMph * 1.35) : deltaMph;
+    m_speedMph = qBound(0.0, m_speedMph + scaled, 88.0);
     if (m_speedMph >= 87.5 && !m_hit88Announced) {
         m_hit88Announced = true;
         m_timeJumpFlash = 1.0;
         awardPoints(50000);
+        startHurryUp();
         m_audio.playSfx(SoundEffect::Lightning, 0.9f);
         m_gamepad.rumble(0.85f, 0.90f, 340);
-        showBanner(tr("88 MPH — FLUX ENGAGED!"), tr("+50,000 Speed Bonus"), 2.2);
-        triggerDmdClip("launch", tr("88 MPH!"), tr("FLUX CAPACITOR ENGAGED"), 2.8);
+        const QString tgt = (m_hurryUpTarget == 0) ? tr("CYBER RAMP") : tr("CLOCK LOCK");
+        showBanner(tr("88 MPH — LIGHTNING HURRY-UP!"), tr("Shoot %1 for up to 1,000,000!").arg(tgt), 2.4);
+        triggerDmdClip("launch", tr("88 MPH HURRY-UP!"), tr("SHOOT %1 NOW!").arg(tgt), 2.8);
     }
+}
+
+void Backend::startHurryUp() {
+    m_hurryUpTimer = 12.0;
+    m_hurryUpValue = 1000000LL * m_storyLoop;
+    m_hurryUpTarget = 1 - m_hurryUpTarget;
+}
+
+bool Backend::collectHurryUp(int targetId) {
+    if (m_hurryUpTimer <= 0.0 || m_hurryUpTarget != targetId)
+        return false;
+    const long long pts = std::max(200000LL, m_hurryUpValue);
+    m_hurryUpTimer = 0.0;
+    m_hurryUpValue = 0;
+    awardPoints(pts, false);
+    m_lightningFlash = 0.95;
+    m_timeJumpFlash = 0.85;
+    m_audio.playSfx(SoundEffect::Lightning, 0.95f);
+    m_gamepad.rumble(0.95f, 1.0f, 340);
+    const QString ptsStr = QLocale().toString(static_cast<qlonglong>(pts));
+    showBanner(tr("HURRY-UP COLLECTED!"), tr("+%1 Lightning Bonus!").arg(ptsStr), 2.5);
+    triggerDmdClip("jackpot", tr("HURRY-UP!"), tr("+%1 COLLECTED!").arg(ptsStr), 2.8);
+    return true;
+}
+
+void Backend::spotDropTargetForStory() {
+    m_physics.spotNextDropTarget();
+    if (m_storyChapter == 2 && m_chapter2DropCount < 3) {
+        m_chapter2DropCount++;
+        advanceStoryProgress(1);
+    }
+}
+
+void Backend::startMiniMultiball(const QString &reason) {
+    if (m_multiballActive || m_physics.balls().size() >= 2)
+        return;
+    m_multiballActive = true;
+    m_ballSaveTimer = std::max(m_ballSaveTimer, 8.0);
+    m_lightningFlash = 0.90;
+    m_multiballPendingSpawns = 1;
+    m_multiballReleaseTimer = 0.45;
+    m_audio.setMusicMode(MusicMode::Multiball);
+    m_audio.playSfx(SoundEffect::Lightning, 0.95f);
+    m_gamepad.rumble(0.90f, 0.95f, 360);
+    showBanner(tr("FLUX OVERDRIVE 2-BALL!"), reason, 3.0);
+    triggerDmdClip("multiball", tr("2-BALL OVERDRIVE!"), reason.toUpper(), 3.2);
 }
 
 void Backend::recordSpeedShot(int channelId, int shotMph, long long speedBonus) {
@@ -577,10 +664,11 @@ bool Backend::advanceSequence(int channelId, int shotMph) {
             m_audio.playSfx(SoundEffect::ChapterComplete, 1.0f, 1.12f);
             m_gamepad.rumble(0.95f, 1.0f, 360);
             showBanner(tr("TIME SEQUENCE COMPLETE • %1 MPH!").arg(shotMph),
-                       tr("+%1 • %2x TABLE • %3x BONUS").arg(seqBonus).arg(m_playfieldMultiplier).arg(m_bonusMultiplier),
+                       tr("+%1 • %2x TABLE • 2-BALL OVERDRIVE!").arg(seqBonus).arg(m_playfieldMultiplier),
                        3.0);
             triggerDmdClip("sequence", tr("SEQUENCE LOCKED!"),
-                           tr("+%1 • %2x TABLE").arg(seqBonus).arg(m_playfieldMultiplier), 3.4);
+                           tr("+%1 • 2-BALL OVERDRIVE!").arg(seqBonus), 3.4);
+            startMiniMultiball(tr("Time Sequence 1-2-3 Complete!"));
             return true;
         }
         m_sequenceTimer = 18.0;
@@ -649,7 +737,7 @@ void Backend::completeCurrentChapter() {
         triggerDmdClip("chapter", tr("CLOCK TOWER OPEN!"), tr("SHOOT LOCK FOR MULTIBALL"), 3.6);
         break;
     case 5: {
-        const long long superJackpot = 1000000LL * m_storyLoop;
+        const long long superJackpot = 1500000LL * m_storyLoop;
         awardPoints(superJackpot, false);
         m_storyLoop++;
         m_storyChapter = 1;
@@ -705,8 +793,9 @@ void Backend::handlePhysicsEvent(const PhysicsEvent &ev) {
         triggerDmdClip("launch", tr("LAUNCH!"), tr("AIM FOR F-L-X SKILL SHOT"), 2.3);
         break;
 
-    case PhysicsEventType::BumperHit:
-        awardPoints(3500);
+    case PhysicsEventType::BumperHit: {
+        const long long pts = (m_timeEra == "1955") ? 15000LL : 7500LL; // 1955 Past: 2x Bumper Frenzy!
+        awardPoints(pts);
         boostSpeed(3.0);
         m_audio.playSfx(SoundEffect::Bumper, 0.8f, 0.92f + 0.08f * ev.elementId);
         m_gamepad.rumble(0.42f, 0.72f, 75);
@@ -715,9 +804,10 @@ void Backend::handlePhysicsEvent(const PhysicsEvent &ev) {
             advanceStoryProgress(1);
         }
         break;
+    }
 
     case PhysicsEventType::SlingshotHit:
-        awardPoints(2000);
+        awardPoints(3500);
         boostSpeed(2.0);
         m_audio.playSfx(SoundEffect::Slingshot, 0.72f, ev.elementId == 0 ? 0.96f : 1.05f);
         m_gamepad.rumble(0.32f, 0.55f, 55);
@@ -728,45 +818,60 @@ void Backend::handlePhysicsEvent(const PhysicsEvent &ev) {
         if (m_skillShotTimer > 0.0) {
             m_skillShotTimer = 0.0;
             m_bonusMultiplier = std::min(8, m_bonusMultiplier + 1);
-            awardPoints(25000);
-            showBanner(tr("SKILL SHOT!"), tr("+25,000 • %1x Bonus Multiplier").arg(m_bonusMultiplier), 2.0);
-            triggerDmdClip("skillshot", tr("SKILL SHOT!"), tr("+25,000 • %1x BONUS").arg(m_bonusMultiplier), 2.5);
+            awardPoints(35000);
+            showBanner(tr("SKILL SHOT!"), tr("+35,000 • %1x Bonus Multiplier").arg(m_bonusMultiplier), 2.0);
+            triggerDmdClip("skillshot", tr("SKILL SHOT!"), tr("+35,000 • %1x BONUS").arg(m_bonusMultiplier), 2.5);
         } else {
-            awardPoints(5000);
+            awardPoints(8000);
         }
 
         const auto &lanes = m_physics.rollovers();
         const bool allLit = std::all_of(lanes.begin(), lanes.end(), [](const RolloverLane &r) { return r.lit; });
         if (allLit) {
             m_bonusMultiplier = std::min(8, m_bonusMultiplier + 1);
-            awardPoints(20000);
+            awardPoints(35000);
             m_physics.resetRollovers();
             m_audio.playSfx(SoundEffect::ChapterComplete, 0.7f, 1.15f);
-            showBanner(tr("F-L-X COMPLETE • %1x BONUS").arg(m_bonusMultiplier), tr("+20,000 Bonus"), 2.0);
+            if (m_timeEra == "1955") {
+                spotDropTargetForStory();
+                showBanner(tr("1955 F-L-X • %1x BONUS + SPOT 1-9-5!").arg(m_bonusMultiplier), tr("+35,000 Bonus"), 2.2);
+            } else {
+                showBanner(tr("F-L-X COMPLETE • %1x BONUS").arg(m_bonusMultiplier), tr("+35,000 Bonus"), 2.0);
+            }
         }
         break;
     }
 
-    case PhysicsEventType::DropTargetHit:
-        awardPoints(8000);
-        boostSpeed(5.0);
+    case PhysicsEventType::DropTargetHit: {
+        const bool fromUpper = (m_upperShotTimer > 0.0);
+        const long long base = (m_timeEra == "1955") ? 36000LL : 18000LL; // 1955 Past: 2x 1-9-5!
+        const long long upperBonus = fromUpper ? ((m_timeEra == "2085") ? 120000LL : 60000LL) : 0LL;
+        awardPoints(base + upperBonus);
+        boostSpeed(6.0);
         m_audio.playSfx(SoundEffect::DropTarget, 0.85f, 0.95f + 0.07f * ev.elementId);
         m_gamepad.rumble(0.30f, 0.52f, 60);
+        if (fromUpper) {
+            m_upperShotTimer = 0.0;
+            showBanner(tr("UPPER-FLIPPER 1-9-5 SNIPE!"), tr("+%1 Cross-Table Shot!").arg(base + upperBonus), 1.8);
+        }
         if (m_storyChapter == 2 && m_chapter2DropCount < 3) {
             m_chapter2DropCount++;
             advanceStoryProgress(1);
         }
         break;
+    }
 
-    case PhysicsEventType::DropBankCleared:
-        awardPoints(30000);
+    case PhysicsEventType::DropBankCleared: {
+        const long long pts = (m_timeEra == "1955") ? 120000LL : 60000LL;
+        awardPoints(pts);
         m_audio.playSfx(SoundEffect::ChapterComplete, 0.75f, 1.05f);
         m_gamepad.rumble(0.55f, 0.70f, 160);
-        showBanner(tr("FLUX COILS CLEARED!"), tr("+30,000 • Left Kickback Lit"), 2.2);
+        showBanner(tr("1-9-5 FLUX COILS CLEARED!"), tr("+%1 • Left Kickback Lit").arg(pts), 2.2);
         break;
+    }
 
     case PhysicsEventType::StandupTargetHit:
-        awardPoints(10000);
+        awardPoints(20000);
         boostSpeed(6.0);
         m_audio.playSfx(SoundEffect::DropTarget, 0.8f, 1.18f);
         m_gamepad.rumble(0.28f, 0.48f, 55);
@@ -774,28 +879,40 @@ void Backend::handlePhysicsEvent(const PhysicsEvent &ev) {
             advanceStoryProgress(1);
         break;
 
-    case PhysicsEventType::UpperSectorTargetHit:
-        awardPoints(12000);
+    case PhysicsEventType::UpperSectorTargetHit: {
+        const bool fromUpper = (m_upperShotTimer > 0.0);
+        const long long pts = (m_timeEra == "2085" ? 50000LL : 25000LL) + (fromUpper ? 40000LL : 0LL);
+        awardPoints(pts);
         boostSpeed(7.0);
         m_audio.playSfx(SoundEffect::Rollover, 0.85f, 1.0f + 0.12f * (ev.elementId - 2));
         m_gamepad.rumble(0.32f, 0.58f, 60);
         break;
+    }
 
-    case PhysicsEventType::UpperSectorCleared:
+    case PhysicsEventType::UpperSectorCleared: {
+        m_gpuClearCount++;
         m_bonusMultiplier = std::min(8, m_bonusMultiplier + 1);
-        awardPoints(45000);
+        const long long pts = (m_timeEra == "2085") ? 150000LL : 75000LL;
+        awardPoints(pts);
         boostSpeed(18.0);
         m_timeJumpFlash = 0.65;
         m_audio.playSfx(SoundEffect::ChapterComplete, 0.88f, 1.12f);
         m_gamepad.rumble(0.65f, 0.82f, 200);
-        showBanner(tr("G-P-U TIME CORE OVERCLOCK!"),
-                   tr("+45,000 • %1x Bonus Multiplier").arg(m_bonusMultiplier), 2.3);
-        if (m_storyChapter == 2 || m_storyChapter == 4)
+        if (m_storyChapter == 2 && m_chapter2DropCount < 3)
+            spotDropTargetForStory();
+        else if (m_storyChapter == 4)
             advanceStoryProgress(1);
+        if (m_gpuClearCount % 2 == 0) {
+            startMiniMultiball(tr("G-P-U Time Core Overclock!"));
+        } else {
+            showBanner(tr("G-P-U TIME CORE OVERCLOCK!"),
+                       tr("+%1 • %2x Bonus • 1 More for 2-Ball!").arg(pts).arg(m_bonusMultiplier), 2.3);
+        }
         break;
+    }
 
     case PhysicsEventType::SpinnerTick:
-        awardPoints(2500);
+        awardPoints(m_timeEra == "2085" ? 10000LL : 5000LL); // 2085 Future: 2x Spinner Overclock!
         boostSpeed(1.5);
         m_audio.playSfx(SoundEffect::Rollover, 0.40f,
                         qBound(0.9f, 1.0f + static_cast<float>(ev.speed) * 0.012f, 1.85f));
@@ -805,6 +922,12 @@ void Backend::handlePhysicsEvent(const PhysicsEvent &ev) {
     case PhysicsEventType::LeftOrbitPass: {
         m_comboCount = std::min(5, m_comboCount + 1);
         m_comboTimer = 6.0;
+        const bool upperCrossLoop = (m_upperShotTimer > 0.0);
+        m_upperShotTimer = 0.0;
+        if (upperCrossLoop)
+            m_upperLoopStreak = std::min(5, m_upperLoopStreak + 1);
+        else
+            m_upperLoopStreak = 0;
         const int shotMph = qBound(28, static_cast<int>(std::round(ev.speed * 0.095)), 99);
         const long long speedBonus = (shotMph >= 88) ? (shotMph * 1000LL) : (shotMph * 400LL);
         m_orbitStreak++;
@@ -813,7 +936,9 @@ void Backend::handlePhysicsEvent(const PhysicsEvent &ev) {
         if (overdrive)
             m_orbitStreak = 0;
 
-        const long long basePts = 18000LL * m_comboCount + speedBonus;
+        const long long eraMult = (m_timeEra == "1985") ? 2LL : 1LL; // 1985 Present: 2x Loops & Speed Trap!
+        const long long upperPts = upperCrossLoop ? (100000LL * m_upperLoopStreak * (m_timeEra == "2085" ? 2LL : 1LL)) : 0LL;
+        const long long basePts = (18000LL * m_comboCount + speedBonus) * eraMult + upperPts;
         const long long overdrivePts = overdrive ? (150000LL * m_storyLoop) : 0LL;
         awardPoints(basePts + overdrivePts);
         recordSpeedShot(0, shotMph, speedBonus);
@@ -821,12 +946,12 @@ void Backend::handlePhysicsEvent(const PhysicsEvent &ev) {
             m_bonusMultiplier = std::min(8, m_bonusMultiplier + 1);
             m_timeJumpFlash = 0.85;
         }
-        const bool seqCompleted = advanceSequence(0, shotMph);
         boostSpeed(20.0 + shotMph * 0.14);
-        m_audio.playSfx(overdrive ? SoundEffect::ChapterComplete : SoundEffect::RampShot,
-                        overdrive ? 0.92f : 0.75f, 0.92f + 0.08f * shownStreak);
+        const bool seqCompleted = advanceSequence(0, shotMph);
+        m_audio.playSfx(overdrive || upperCrossLoop ? SoundEffect::ChapterComplete : SoundEffect::RampShot,
+                        overdrive || upperCrossLoop ? 0.92f : 0.75f, 0.92f + 0.08f * shownStreak);
         m_gamepad.rumble(overdrive ? 0.78f : 0.45f, overdrive ? 0.92f : 0.65f, overdrive ? 240 : 140);
-        if (m_storyChapter == 5 && m_multiballActive) {
+        if (m_storyChapter == 5 && m_multiballActive && m_storyProgress < 3) {
             const long long jackpot = 500000LL * m_storyLoop;
             awardPoints(jackpot, false);
             m_lightningFlash = 0.85;
@@ -836,6 +961,13 @@ void Backend::handlePhysicsEvent(const PhysicsEvent &ev) {
                        tr("+%1 • %2 MPH Orbit Strike").arg(jackpot + speedBonus).arg(shotMph), 2.3);
             triggerDmdClip("jackpot", tr("1.21 GW JACKPOT!"), tr("+%1 • %2 MPH").arg(jackpot + speedBonus).arg(shotMph), 2.8);
             advanceStoryProgress(1);
+        } else if (upperCrossLoop && !seqCompleted) {
+            showBanner(tr("UPPER CROSS-LOOP x%1 • %2 MPH!").arg(m_upperLoopStreak).arg(shotMph),
+                       tr("+%1 • Feeds Right Back to Upper Flipper!").arg(basePts + overdrivePts), 2.2);
+            triggerDmdClip("overdrive", tr("UPPER LOOP x%1!").arg(m_upperLoopStreak),
+                           tr("+%1 • CHAIN IT AGAIN!").arg(basePts + overdrivePts), 2.5);
+            if (m_storyChapter == 1 || m_storyChapter == 3)
+                advanceStoryProgress(1);
         } else if (overdrive && !seqCompleted) {
             showBanner(tr("ORBIT 3/3 OVERDRIVE • %1 MPH!").arg(shotMph),
                        tr("+%1 • %2x Bonus Multiplier").arg(basePts + overdrivePts).arg(m_bonusMultiplier), 2.3);
@@ -860,12 +992,13 @@ void Backend::handlePhysicsEvent(const PhysicsEvent &ev) {
         m_comboTimer = 6.0;
         const int shotMph = qBound(28, static_cast<int>(std::round(ev.speed * 0.095)), 99);
         const long long speedBonus = (shotMph >= 88) ? (shotMph * 1000LL) : (shotMph * 400LL);
-        const long long pts = 20000LL * m_comboCount + speedBonus;
+        const long long eraMult = (m_timeEra == "1985") ? 2LL : 1LL;
+        const long long pts = (20000LL * m_comboCount + speedBonus) * eraMult;
         awardPoints(pts);
         boostSpeed(18.0 + shotMph * 0.12);
         m_audio.playSfx(SoundEffect::RampShot, 0.80f, 1.10f);
         m_gamepad.rumble(0.42f, 0.62f, 120);
-        if (m_storyChapter == 5 && m_multiballActive) {
+        if (m_storyChapter == 5 && m_multiballActive && m_storyProgress < 3) {
             const long long jackpot = 500000LL * m_storyLoop;
             awardPoints(jackpot, false);
             m_lightningFlash = 0.85;
@@ -890,13 +1023,14 @@ void Backend::handlePhysicsEvent(const PhysicsEvent &ev) {
         const bool clockwise = (ev.elementId >= 0);
         const int shotMph = qBound(36, static_cast<int>(std::round(ev.speed * 0.105)), 99);
         const long long speedBonus = (shotMph >= 88) ? (shotMph * 1100LL) : (shotMph * 500LL);
-        const long long pts = 45000LL * m_comboCount + speedBonus;
+        const long long eraMult = (m_timeEra == "1985") ? 2LL : 1LL; // 1985 Present: 2x Full Loops!
+        const long long pts = (45000LL * m_comboCount + speedBonus) * eraMult;
         awardPoints(pts);
         m_timeJumpFlash = 0.65;
         boostSpeed(24.0 + shotMph * 0.15);
         m_audio.playSfx(SoundEffect::ChapterComplete, 0.88f, clockwise ? 1.08f : 1.18f);
         m_gamepad.rumble(0.70f, 0.88f, 200);
-        if (m_storyChapter == 5 && m_multiballActive) {
+        if (m_storyChapter == 5 && m_multiballActive && m_storyProgress < 3) {
             const long long jackpot = 500000LL * m_storyLoop;
             awardPoints(jackpot, false);
             m_lightningFlash = 0.95;
@@ -924,6 +1058,8 @@ void Backend::handlePhysicsEvent(const PhysicsEvent &ev) {
     case PhysicsEventType::CybertruckRampShot: {
         m_comboCount = std::min(5, m_comboCount + 1);
         m_comboTimer = 6.5;
+        const bool fromUpper = (m_upperShotTimer > 0.0);
+        m_upperShotTimer = 0.0;
         const int shotMph = qBound(28, static_cast<int>(std::round(ev.speed * 0.095)), 99);
         const long long speedBonus = (shotMph >= 88) ? (shotMph * 1000LL) : (shotMph * 400LL);
         m_cyberRampStreak++;
@@ -932,7 +1068,9 @@ void Backend::handlePhysicsEvent(const PhysicsEvent &ev) {
         if (overdrive)
             m_cyberRampStreak = 0;
 
-        const long long basePts = 35000LL * m_comboCount + speedBonus;
+        const long long eraMult = (m_timeEra == "2085") ? 2LL : 1LL; // 2085 Future: 2x Cyber Ramp & Upper Combos!
+        const long long upperBonus = fromUpper ? (75000LL * eraMult) : 0LL;
+        const long long basePts = (35000LL * m_comboCount + speedBonus) * eraMult + upperBonus;
         const long long overdrivePts = overdrive ? (150000LL * m_storyLoop) : 0LL;
         awardPoints(basePts + overdrivePts);
         recordSpeedShot(1, shotMph, speedBonus);
@@ -940,13 +1078,14 @@ void Backend::handlePhysicsEvent(const PhysicsEvent &ev) {
             m_bonusMultiplier = std::min(8, m_bonusMultiplier + 1);
             m_timeJumpFlash = 0.9;
         }
-        const bool seqCompleted = advanceSequence(1, shotMph);
+        const bool hurryCollected = collectHurryUp(0);
         boostSpeed(24.0 + shotMph * 0.16);
+        const bool seqCompleted = advanceSequence(1, shotMph);
         m_audio.playSfx(overdrive ? SoundEffect::ChapterComplete : SoundEffect::RampShot,
                         0.95f, 0.96f + 0.08f * shownStreak);
         m_gamepad.rumble(overdrive ? 0.88f : 0.68f, overdrive ? 0.96f : 0.88f, overdrive ? 280 : 220);
 
-        if (m_storyChapter == 5 && m_multiballActive) {
+        if (m_storyChapter == 5 && m_multiballActive && m_storyProgress < 3) {
             const long long jackpot = 500000LL * m_storyLoop;
             awardPoints(jackpot, false);
             m_lightningFlash = 1.0;
@@ -956,20 +1095,22 @@ void Backend::handlePhysicsEvent(const PhysicsEvent &ev) {
                        tr("+%1 • %2 MPH Surge").arg(jackpot + speedBonus).arg(shotMph), 2.4);
             triggerDmdClip("jackpot", tr("CYBER JACKPOT!"), tr("+%1 • %2 MPH").arg(jackpot + speedBonus).arg(shotMph), 2.8);
             advanceStoryProgress(1);
-        } else if (overdrive && !seqCompleted) {
+        } else if (overdrive && !seqCompleted && !hurryCollected) {
             showBanner(tr("CYBER RAMP 3/3 OVERDRIVE • %1 MPH!").arg(shotMph),
                        tr("+%1 • %2x Bonus Multiplier").arg(basePts + overdrivePts).arg(m_bonusMultiplier), 2.4);
             triggerDmdClip("overdrive", tr("CYBER OVERDRIVE!"), tr("+%1 • %2 MPH").arg(basePts + overdrivePts).arg(shotMph), 2.8);
             if (m_storyChapter == 1 || m_storyChapter == 4)
                 advanceStoryProgress(1);
-        } else if (!seqCompleted) {
+        } else if (!seqCompleted && !hurryCollected) {
             showBanner(m_sequenceStep == 2 ? tr("CYBER RAMP %1/3 • %2 MPH • SEQ 2/3").arg(shownStreak).arg(shotMph)
-                                           : tr("CYBERTRUCK RAMP %1/3 • %2 MPH").arg(shownStreak).arg(shotMph),
+                                           : (fromUpper ? tr("UPPER CYBER COMBO %1/3 • %2 MPH!").arg(shownStreak).arg(shotMph)
+                                                        : tr("CYBERTRUCK RAMP %1/3 • %2 MPH").arg(shownStreak).arg(shotMph)),
                        m_sequenceStep == 2 ? tr("+%1 (+%2 Speed) • Next: Time Portal!").arg(basePts).arg(speedBonus)
                                            : tr("+%1 (+%2 Speed Bonus)").arg(basePts).arg(speedBonus),
                        2.1);
             if (m_sequenceStep != 2)
-                triggerDmdClip("speed", tr("CYBER RAMP • %1 MPH!").arg(shotMph), tr("+%1 (+%2 SPEED)").arg(basePts).arg(speedBonus), 2.3);
+                triggerDmdClip("speed", fromUpper ? tr("UPPER CYBER • %1 MPH!").arg(shotMph) : tr("CYBER RAMP • %1 MPH!").arg(shotMph),
+                               tr("+%1 (+%2 SPEED)").arg(basePts).arg(speedBonus), 2.3);
             if (m_storyChapter == 1 || m_storyChapter == 4)
                 advanceStoryProgress(1);
         } else if (m_storyChapter == 1 || m_storyChapter == 4) {
@@ -1029,10 +1170,10 @@ void Backend::handlePhysicsEvent(const PhysicsEvent &ev) {
             const QString eraLabel = (m_timeEra == "2085") ? tr("2085 FUTURE")
                                    : (m_timeEra == "1955") ? tr("1955 PAST")
                                                            : tr("1985 PRESENT");
-            showBanner(tr("%1 %2/3 • %3 MPH").arg(eraLabel).arg(shownStreak).arg(shotMph),
+            showBanner(tr("%1 %2/3 • %3").arg(eraLabel).arg(shownStreak).arg(eraPerkSummary()),
                        tr("+%1 (+%2 Speed) • Upper Flipper Ready!").arg(pts).arg(speedBonus), 2.3);
             triggerDmdClip("warp", tr("TIME WARP: %1!").arg(m_timeEra),
-                           tr("%1 MPH • +%2").arg(shotMph).arg(pts), 2.7);
+                           tr("%1 • +%2").arg(eraPerkSummary()).arg(pts), 2.7);
             if (m_storyChapter == 1 || m_storyChapter == 3)
                 advanceStoryProgress(1);
         } else {
@@ -1050,26 +1191,33 @@ void Backend::handlePhysicsEvent(const PhysicsEvent &ev) {
         m_gamepad.rumble(0.25f, 0.55f, 55);
         break;
 
-    case PhysicsEventType::ClockTowerSaucer:
+    case PhysicsEventType::ClockTowerSaucer: {
+        const bool fromUpper = (m_upperShotTimer > 0.0);
+        m_upperShotTimer = 0.0;
         m_audio.playSfx(SoundEffect::SaucerLock, 0.9f);
         m_gamepad.rumble(0.55f, 0.60f, 180);
         boostSpeed(18.0);
+        const bool hurryCollected = collectHurryUp(1);
         if (m_storyChapter == 5 && !m_multiballActive) {
             awardPoints(75000);
             startClockTowerMultiball();
         } else if (m_storyChapter == 5 && m_multiballActive) {
-            const long long jackpot = 500000LL * m_storyLoop;
+            const long long jackpot = (m_storyProgress >= 3 ? 750000LL : 500000LL) * m_storyLoop;
             awardPoints(jackpot, false);
-            m_lightningFlash = 0.9;
+            m_lightningFlash = 1.0;
             m_audio.playSfx(SoundEffect::Lightning, 0.95f);
             m_gamepad.rumble(1.0f, 1.0f, 380);
-            showBanner(tr("CLOCK TOWER JACKPOT!"), tr("+%1").arg(jackpot), 2.3);
+            showBanner(m_storyProgress >= 3 ? tr("1.21 GW SUPER JACKPOT!") : tr("CLOCK TOWER JACKPOT!"),
+                       tr("+%1").arg(jackpot), 2.5);
             advanceStoryProgress(1);
-        } else {
-            awardPoints(25000);
-            showBanner(tr("CLOCK TOWER CHARGE"), tr("+25,000 • Flux Capacitor Pulsing"), 1.8);
+        } else if (!hurryCollected) {
+            const long long pts = fromUpper ? (m_timeEra == "2085" ? 150000LL : 75000LL) : 35000LL;
+            awardPoints(pts);
+            showBanner(fromUpper ? tr("UPPER CLOCK TOWER LOCK!") : tr("CLOCK TOWER CHARGE"),
+                       tr("+%1 • Flux Capacitor Pulsing").arg(pts), 1.9);
         }
         break;
+    }
 
     case PhysicsEventType::ScientistMeeting: {
         m_labVisits++;
@@ -1108,6 +1256,8 @@ void Backend::handlePhysicsEvent(const PhysicsEvent &ev) {
         break;
 
     case PhysicsEventType::FlipperHit:
+        if (ev.elementId == 2)
+            m_upperShotTimer = 1.65; // Arm Upper-Right Flipper 4-play combo window!
         if (ev.speed > 420.0)
             m_gamepad.rumble(0.14f, 0.30f, 38);
         break;
@@ -1173,6 +1323,10 @@ void Backend::serveNextBall() {
     m_comboTimer = 0.0;
     m_speedMph = 0.0;
     m_hit88Announced = false;
+    m_upperShotTimer = 0.0;
+    m_upperLoopStreak = 0;
+    m_hurryUpTimer = 0.0;
+    m_hurryUpValue = 0;
     m_physics.resetRollovers();
     m_physics.setKickbackLit(true);
 
@@ -1253,6 +1407,15 @@ void Backend::stepSimulation(double dt) {
         }
         if (m_speedArrowTimer > 0.0)
             m_speedArrowTimer = std::max(0.0, m_speedArrowTimer - clampedDt);
+        if (m_upperShotTimer > 0.0)
+            m_upperShotTimer = std::max(0.0, m_upperShotTimer - clampedDt);
+        if (m_hurryUpTimer > 0.0) {
+            m_hurryUpTimer = std::max(0.0, m_hurryUpTimer - clampedDt);
+            const double frac = m_hurryUpTimer / 12.0;
+            m_hurryUpValue = static_cast<long long>(std::llround((200000.0 + 800000.0 * frac) * m_storyLoop));
+            if (m_hurryUpTimer == 0.0)
+                m_hurryUpValue = 0;
+        }
         if (m_dmdTimer > 0.0)
             m_dmdTimer = std::max(0.0, m_dmdTimer - clampedDt);
     }
@@ -1381,7 +1544,7 @@ void Backend::pollGamepad() {
             m_padLeftActive = nowLeft;
             logTelemetryInput("L_flip", nowLeft ? pad.leftTrigger : 0.0);
             if (nowLeft && m_physics.isScientistMeetingActive())
-                releaseDocLab();
+                releaseDocLab(false);
             if (!m_tilted) {
                 m_audio.playSfx(nowLeft ? SoundEffect::FlipperUp : SoundEffect::FlipperDown,
                                 nowLeft ? static_cast<float>(0.40 + 0.35 * pad.leftTrigger) : 0.32f, 0.98f);
@@ -1399,7 +1562,7 @@ void Backend::pollGamepad() {
             m_padRightActive = nowRight;
             logTelemetryInput("R_flip", nowRight ? pad.rightTrigger : 0.0);
             if (nowRight && m_physics.isScientistMeetingActive())
-                releaseDocLab();
+                releaseDocLab(true);
             if (!m_tilted) {
                 m_audio.playSfx(nowRight ? SoundEffect::FlipperUp : SoundEffect::FlipperDown,
                                 nowRight ? static_cast<float>(0.42 + 0.35 * pad.rightTrigger) : 0.32f, 1.04f);

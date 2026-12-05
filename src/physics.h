@@ -187,6 +187,7 @@ public:
     void nudge(double dx, double dy);
     void cycleRollovers(bool right);
     void resetRollovers();
+    bool spotNextDropTarget();
 
     QVector<PhysicsEvent> step(double dt);
 

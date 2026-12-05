@@ -1049,14 +1049,117 @@ private slots:
         QCOMPARE(backend.storyChapter(), 5);
         QVERIFY(!backend.multiballActive());
 
-        // Chapter 5: Clock Tower Saucer unleashes 3-Ball Multiball, 3 Jackpots return to present -> Loop 2!
+        // Chapter 5: Clock Tower Saucer unleashes 3-Ball Multiball; 3 Jackpots light
+        // the 1.21 GW Super Jackpot at Clock Lock / WARP, finishing Loop 1 -> Loop 2!
         backend.handlePhysicsEvent({PhysicsEventType::ClockTowerSaucer, 0, 114, 246, 300});
         QVERIFY(backend.multiballActive());
         for (int i = 0; i < 3; ++i)
             backend.handlePhysicsEvent({PhysicsEventType::CybertruckRampShot, 0, 90, 378, 650});
+        QVERIFY(backend.superJackpotLit());
+        backend.handlePhysicsEvent({PhysicsEventType::ClockTowerSaucer, 0, 114, 246, 300});
         QCOMPARE(backend.storyLoop(), 2);
         QCOMPARE(backend.storyChapter(), 1);
-        QVERIFY(backend.score() > 2500000);
+        QVERIFY(backend.score() > 3500000);
+    }
+
+    void eraPerksHurryUpMiniMultiballAndLabChoice() {
+        QTemporaryDir dir;
+        Backend b1985(dir.filePath("e85.json"), dir.path(), false);
+        Backend b1955(dir.filePath("e55.json"), dir.path(), false);
+        Backend b2085(dir.filePath("e2k.json"), dir.path(), false);
+        b1985.startGame();
+        b1955.startGame();
+        b2085.startGame();
+
+        // Warp b1955 -> 1955 and b2085 -> 2085.
+        b1955.handlePhysicsEvent({PhysicsEventType::TimePortalRampShot, 1, 418, 352, 700});
+        QCOMPARE(b1955.timeEra(), QString("1955"));
+        b2085.handlePhysicsEvent({PhysicsEventType::TimePortalRampShot, 1, 418, 352, 700});
+        b2085.handlePhysicsEvent({PhysicsEventType::TimePortalRampShot, 1, 418, 352, 700});
+        QCOMPARE(b2085.timeEra(), QString("2085"));
+
+        // 1955 doubles Bumper hits vs 1985.
+        const double pre85 = b1985.score();
+        const double pre55 = b1955.score();
+        b1985.handlePhysicsEvent({PhysicsEventType::BumperHit, 0, 274, 216, 640});
+        b1955.handlePhysicsEvent({PhysicsEventType::BumperHit, 0, 274, 216, 640});
+        QVERIFY2((b1955.score() - pre55) >= 2.0 * (b1985.score() - pre85) - 1.0,
+                 "1955 Era did not double Bumper scoring!");
+
+        // 2085 doubles Spinner ticks vs 1985.
+        const double sp85 = b1985.score();
+        const double sp2k = b2085.score();
+        b1985.handlePhysicsEvent({PhysicsEventType::SpinnerTick, 0, 159, 299, 40});
+        b2085.handlePhysicsEvent({PhysicsEventType::SpinnerTick, 0, 159, 299, 40});
+        QVERIFY2((b2085.score() - sp2k) >= 2.0 * (b1985.score() - sp85) - 1.0,
+                 "2085 Era did not double Spinner scoring!");
+
+        // Interactive Doc's Lab Right-Flipper choice triggers an immediate Hurry-Up!
+        b1985.mutablePhysics().clearBalls();
+        PinballBall labBall;
+        labBall.id = 1;
+        labBall.x = b1985.physics().scientistHoleCenter().x();
+        labBall.y = b1985.physics().scientistHoleCenter().y();
+        labBall.lockedInScientistHole = true;
+        labBall.inPlungerLane = false;
+        b1985.mutablePhysics().mutableBalls().append(labBall);
+        QVERIFY(b1985.scientistMeetingActive());
+        b1985.setRightFlipper(true);
+        QVERIFY(!b1985.scientistMeetingActive());
+        QVERIFY(b1985.hurryUpActive());
+        QVERIFY(b1985.hurryUpValue() >= 900000);
+        const double beforeCollect = b1985.score();
+        if (b1985.hurryUpTarget() == 0)
+            b1985.handlePhysicsEvent({PhysicsEventType::CybertruckRampShot, 0, 98, 378, 700});
+        else
+            b1985.handlePhysicsEvent({PhysicsEventType::ClockTowerSaucer, 0, 114, 246, 400});
+        QVERIFY(!b1985.hurryUpActive());
+        QVERIFY(b1985.score() >= beforeCollect + 900000);
+
+        // Time Sequence 1-2-3 completion spawns Flux Overdrive 2-Ball Mini-Multiball!
+        Backend seqB(dir.filePath("seq2b.json"), dir.path(), false);
+        seqB.startGame();
+        seqB.handlePhysicsEvent({PhysicsEventType::LeftOrbitPass, 0, 44, 210, 760});
+        seqB.handlePhysicsEvent({PhysicsEventType::CybertruckRampShot, 0, 98, 378, 820});
+        seqB.handlePhysicsEvent({PhysicsEventType::TimePortalRampShot, 1, 418, 352, 860});
+        QVERIFY(seqB.multiballActive());
+    }
+
+    void physicsUpperFlipperReachesAllFourPlays() {
+        bool hitLockOrSpinner = false;
+        bool hitCrossLoop = false;
+        bool hitCyberRamp = false;
+        bool hitGpuOrDrops = false;
+        for (int s = 0; s < 25; ++s) {
+            const double frac = 0.04 + 0.038 * s;
+            PinballPhysics phys;
+            const auto &f = phys.flippers()[2];
+            PinballBall b;
+            b.id = 1;
+            b.x = f.pivot.x() + std::cos(f.restAngle) * f.length * frac;
+            b.y = f.pivot.y() + std::sin(f.restAngle) * f.length * frac -
+                  (f.baseRadius + (f.tipRadius - f.baseRadius) * frac + b.radius) + 1.5;
+            b.vy = 50.0;
+            b.inPlungerLane = false;
+            phys.mutableBalls().append(b);
+            phys.setRightFlipper(true);
+            for (int k = 0; k < 120; ++k) {
+                for (const auto &ev : phys.step(1.0 / 60.0)) {
+                    if (ev.type == PhysicsEventType::ClockTowerSaucer || ev.type == PhysicsEventType::SpinnerTick)
+                        hitLockOrSpinner = true;
+                    if (ev.type == PhysicsEventType::LeftOrbitPass)
+                        hitCrossLoop = true;
+                    if (ev.type == PhysicsEventType::CybertruckRampShot)
+                        hitCyberRamp = true;
+                    if (ev.type == PhysicsEventType::UpperSectorTargetHit || ev.type == PhysicsEventType::DropTargetHit)
+                        hitGpuOrDrops = true;
+                }
+            }
+        }
+        QVERIFY2(hitLockOrSpinner, "Upper-Right Flipper missed Spinner/Clock Lock!");
+        QVERIFY2(hitCrossLoop, "Upper-Right Flipper missed Left Orbit Cross-Loop!");
+        QVERIFY2(hitCyberRamp, "Upper-Right Flipper missed Cybertruck Ramp!");
+        QVERIFY2(hitGpuOrDrops, "Upper-Right Flipper missed G-P-U / angled 1-9-5 Drop Targets!");
     }
 
     void extraBallsAreStrictlyCappedAndGameEndsCleanly() {

@@ -227,12 +227,13 @@ void PinballPhysics::buildGeometry() {
     m_walls.append({{468.0, 428.0}, {452.0, 466.0}, 0.26});
     m_walls.append({{452.0, 476.0}, {486.0, 514.0}, 0.32});
 
-    // Left 3-target Flux Drop Bank ("1", "9", "5") tucked flush along the left
-    // wall so both the Left Outlane Kickback and Left Orbit F-L-X lane stay wide open!
+    // Left 3-target Flux Drop Bank ("1", "9", "5") angled slightly inward (~10 deg)
+    // so deliberate Bottom-Right AND Upper-Right tip cross-shots nail 1-9-5 cleanly
+    // while keeping the Left Orbit & Left Outlane Kickback lane wide open (>34 px clear)!
     m_dropTargets = {
-        {0, "1", {21.0, 486.0}, {21.0, 516.0}, false, 0.0},
-        {1, "9", {21.0, 524.0}, {21.0, 554.0}, false, 0.0},
-        {2, "5", {21.0, 562.0}, {21.0, 592.0}, false, 0.0},
+        {0, "1", {24.0, 486.0}, {28.0, 514.0}, false, 0.0},
+        {1, "9", {28.0, 522.0}, {32.0, 550.0}, false, 0.0},
+        {2, "5", {32.0, 558.0}, {36.0, 586.0}, false, 0.0},
     };
 
     // Standup targets:
@@ -384,6 +385,25 @@ void PinballPhysics::resetRollovers() {
         r.flash = 0.0;
         r.cooldown = 0.0;
     }
+}
+
+bool PinballPhysics::spotNextDropTarget() {
+    for (auto &d : m_dropTargets) {
+        if (!d.dropped) {
+            d.dropped = true;
+            d.flash = 1.0;
+            const QPointF mid = (d.a + d.b) * 0.5;
+            emitSparks(mid.x(), mid.y(), 12, 240.0, true);
+            const bool allDropped = std::all_of(m_dropTargets.begin(), m_dropTargets.end(),
+                                                [](const DropTarget &t) { return t.dropped; });
+            if (allDropped) {
+                m_dropBankResetTimer = 1.6;
+                m_kickbackLit = true;
+            }
+            return true;
+        }
+    }
+    return false;
 }
 
 void PinballPhysics::spawnBallInPlunger() {
@@ -716,14 +736,33 @@ void PinballPhysics::resolveWallCollision(PinballBall &ball, const WallSegment &
                 // Balanced 3-lane wire-flapper arc scatter: rebounding balls span evenly
                 // across F (soft), L (mid), and X (lively) into Tesla Bumper mayhem
                 // without skewing heavily into F or overshooting past X!
+                // Ballistically balanced wire-flapper scatter: rebounding balls arc
+                // cleanly into F (~201), L (~255), and X (~309) with equal 1/3 probability
+                // and zero overshoot past the X divider!
                 const double r = randUnit();
-                ball.vx = 95.0 + r * 235.0;
-                ball.vy = -52.0 * r + 36.0 + (randUnit() - 0.5) * 20.0;
+                const double jitter = (randUnit() - 0.5) * 18.0;
+                if (r < 0.333) {
+                    ball.vx = 105.0 + jitter;
+                    ball.vy = 45.0 + jitter * 0.5;
+                } else if (r < 0.667) {
+                    ball.vx = 222.0 + jitter;
+                    ball.vy = -58.0 + jitter * 0.5;
+                } else {
+                    ball.vx = 298.0 + jitter;
+                    ball.vy = -112.0 + jitter * 0.5;
+                }
             } else if (isPlungerGateFeed) {
                 // Channel clockwise top-arch loops smoothly down the right wall
                 // straight onto the Upper-Right Flipper feed rail ({486,346} -> {452,466})!
                 ball.vx = qBound(-64.0, ball.vx, -18.0);
                 ball.vy = qBound(220.0, std::max(ball.vy, impactSpeed * 0.62), 410.0);
+            } else if (std::abs(wall.a.x() - 18.0) < 1.0 && std::abs(wall.b.x() - 18.0) < 1.0 &&
+                       ball.y > 235.0 && ball.y < 335.0 && impactSpeed > 260.0 && ball.vy < -80.0) {
+                // Beveled stainless-steel Left Orbit Bank Curve: channels fast Upper-Right
+                // Flipper cross-shots smoothly UP the Left Orbit into repeatable Clockwise Loops!
+                const double bankSpd = std::max(980.0, std::hypot(ball.vx, ball.vy) * 1.15);
+                ball.vx = qBound(-30.0, ball.vx * 0.10, 28.0);
+                ball.vy = -bankSpd;
             }
             if (impactSpeed > 260.0) {
                 emitSparks(cx, cy, 4, 140.0, false);
@@ -783,7 +822,7 @@ void PinballPhysics::resolveFlipperCollision(PinballBall &ball, const Flipper &f
             else if (flipper.id == 1)
                 shotDeg = -88.0 - 40.0 * t; // base: center (-88), mid: Clock Lock (-106), outer: Left Orbit (-118), tip: 1-9-5 (-128)
             else
-                shotDeg = -146.0 - 22.0 * t; // upper-right: base-mid -> Spinner & Clock Lock (-147..-155), outer -> Cyber Ramp & G-P-U (-156..-168)
+                shotDeg = -138.0 - 40.0 * t; // upper-right 4-play fan: Early Spinner/Lock (-142), Early-Mid Cross-Loop (-152), Mid Cyber Ramp (-161), Late G-P-U & 1-9-5 (-172)
 
             const double shotRad = degToRad(shotDeg);
             const double powerScale = qBound(0.42, std::abs(flipper.angularVelocity) / FlipperUpSpeed, 1.25);
@@ -1092,6 +1131,17 @@ void PinballPhysics::stepBallPhysics(PinballBall &ball, double dt, QVector<Physi
             if (dLen > 1e-5) {
                 dirX /= dLen;
                 dirY /= dLen;
+            }
+            // Gently steer dead-center straight-down bumper kicks slightly toward the
+            // left or right flipper rather than firing lasers straight down the middle gap!
+            if (dirY > 0.88 && std::abs(dirX) < 0.28) {
+                const double deflect = (dirX >= 0.0 ? 0.30 : -0.30);
+                const double dc = std::cos(deflect);
+                const double ds = std::sin(deflect);
+                const double rx = dirX * dc - dirY * ds;
+                const double ry = dirX * ds + dirY * dc;
+                dirX = rx;
+                dirY = ry;
             }
             const double jitter = (randUnit() - 0.5) * 0.36;
             const double c = std::cos(jitter);
