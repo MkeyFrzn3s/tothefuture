@@ -1,13 +1,14 @@
 #include "physics.h"
 
+#include <QRandomGenerator>
 #include <QtMath>
 #include <algorithm>
 #include <cmath>
 
 namespace {
 constexpr double Gravity = 760.0;        // Weighty, readable 6°-inclined heavy steel ball roll
-constexpr double MaxBallSpeed = 1560.0;
-constexpr double FlipperUpSpeed = 25.0;  // rad/s snappy cushioned solenoid actuation
+constexpr double MaxBallSpeed = 1780.0;
+constexpr double FlipperUpSpeed = 26.5;  // rad/s snappy cushioned solenoid actuation
 constexpr double FlipperDownSpeed = 15.5; // rad/s return spring
 constexpr int SubSteps = 8;
 constexpr double Pi = 3.14159265358979323846;
@@ -50,6 +51,9 @@ QPointF Flipper::tip() const {
 }
 
 PinballPhysics::PinballPhysics() {
+    m_rngState = QRandomGenerator::global()->generate() ^ 0x5EED1985u;
+    if (m_rngState == 0u)
+        m_rngState = 0x5EED1985u;
     buildGeometry();
     resetTable();
 }
@@ -83,7 +87,7 @@ void PinballPhysics::buildGeometry() {
 
     // Outer cabinet arch: smooth ellipse from right plunger wall (524, 240)
     // over the top (271, 20) down to the left wall (18, 240).
-    addArcWalls({271.0, 240.0}, 253.0, 220.0, 0.0, -180.0, 44, 0.32);
+    addArcWalls({271.0, 240.0}, 253.0, 220.0, 0.0, -180.0, 44, 0.44);
 
     // Left outer wall and right plunger outer wall (heavy solid-steel low bounce).
     m_walls.append({{18.0, 240.0}, {18.0, 842.0}, 0.32});
@@ -113,13 +117,13 @@ void PinballPhysics::buildGeometry() {
 
     // Top-left one-way arch gate (authentic Williams/Stern rollover gate!):
     // Left Orbit flipper shots pass freely up-right into F-L-X, while launched
-    // plunger balls traveling right-to-left bank cleanly down into the F-L-X
-    // Skill Shot lanes & Tesla Bumpers instead of flying straight to the Clock Tower!
+    // plunger balls traveling right-to-left rebound briskly across the F-L-X
+    // Skill Shot lanes & Tesla Bumpers instead of dropping dead into one spot!
     {
         WallSegment topGate;
         topGate.a = {152.0, 45.0};
         topGate.b = {164.0, 104.0};
-        topGate.restitution = 0.28;
+        topGate.restitution = 0.50;
         topGate.oneWay = true;
         topGate.passNormal = {0.978, -0.210};
         m_walls.append(topGate);
@@ -140,11 +144,19 @@ void PinballPhysics::buildGeometry() {
         {2, "X", {309.0, 130.0}, 17.0, false, 0.0, 0.0},
     };
 
-    // Three 1.21 GW Tesla Coil pop bumpers in the upper Time Sector (weighty solenoid kick).
+    // Lively rubber-ringed top caps on the F/L and L/X divider posts so balls
+    // raining down from the top arch bounce unpredictably between F, L, and X!
+    m_topPins = {
+        {228.0, 90.0},
+        {282.0, 90.0},
+    };
+
+    // Three 1.21 GW Tesla Coil pop bumpers in the upper Time Sector, spaced cleanly
+    // so upward center shots weave through into the F-L-X lanes and Clock Tower.
     m_bumpers = {
-        {0, {278.0, 228.0}, 26.0, 455.0, 0.0},
-        {1, {214.0, 298.0}, 26.0, 455.0, 0.0},
-        {2, {334.0, 296.0}, 26.0, 455.0, 0.0},
+        {0, {274.0, 220.0}, 25.0, 490.0, 0.0},
+        {1, {206.0, 294.0}, 25.0, 490.0, 0.0},
+        {2, {342.0, 292.0}, 25.0, 490.0, 0.0},
     };
 
     // Clock Tower saucer deflector roof (covers top -158..-32 deg so balls
@@ -152,13 +164,13 @@ void PinballPhysics::buildGeometry() {
     // while intentional upward flipper shots lock smoothly from below!).
     addArcWalls(m_saucerCenter, 29.0, 29.0, -158.0, -32.0, 8, 0.36);
 
-    // Semi-enclosed Upper "TIME SECTOR" bulkhead & Cybertruck Steel Ramp mouth:
-    // Top ramp guide slopes down-right; lower guide continues seamlessly across
-    // to (188, 452), enclosing the upper-left Time Sector with zero dead pockets
-    // while giving the Upper-Right Flipper an awesome target bank to shoot!
-    m_walls.append({{18.0, 330.0}, {108.0, 344.0}, 0.36});
-    m_walls.append({{18.0, 408.0}, {100.0, 422.0}, 0.36});
-    m_walls.append({{100.0, 422.0}, {188.0, 458.0}, 0.38});
+    // Open Left Orbit Highway (x = 18..64 stays wide open for upward bottom-flipper
+    // shots straight into the 88 MPH Speed Trap and top F-L-X arch!) plus compact
+    // Cybertruck Steel Ramp mouth & G-P-U bulkhead widening the center Flux Gate.
+    m_walls.append({{64.0, 338.0}, {112.0, 348.0}, 0.36});
+    m_walls.append({{64.0, 338.0}, {64.0, 414.0}, 0.32});
+    m_walls.append({{64.0, 414.0}, {104.0, 424.0}, 0.36});
+    m_walls.append({{104.0, 424.0}, {168.0, 448.0}, 0.38});
 
     // Kinetic 1.21 GW Flux Spinner positioned right on the Upper-Right Flipper
     // shot line toward the Clock Tower Lock!
@@ -220,9 +232,9 @@ void PinballPhysics::buildGeometry() {
     m_standupTargets = {
         {0, "B1", {476.0, 548.0}, {476.0, 588.0}, 0.0, 0.0, false, false},
         {1, "B2", {476.0, 600.0}, {476.0, 640.0}, 0.0, 0.0, false, false},
-        {2, "G",  {108.0, 426.0}, {130.0, 435.0}, 0.0, 0.0, true,  false},
-        {3, "P",  {135.0, 437.0}, {157.0, 446.0}, 0.0, 0.0, true,  false},
-        {4, "U",  {162.0, 448.0}, {184.0, 457.0}, 0.0, 0.0, true,  false},
+        {2, "G",  {96.0,  424.0}, {116.0, 431.0}, 0.0, 0.0, true,  false},
+        {3, "P",  {120.0, 433.0}, {140.0, 440.0}, 0.0, 0.0, true,  false},
+        {4, "U",  {144.0, 442.0}, {164.0, 449.0}, 0.0, 0.0, true,  false},
     };
 
     // Subtle rubber-clad side deflectors above the outlanes: tame wild horizontal
@@ -456,10 +468,10 @@ bool PinballPhysics::releasePlunger(double strength) {
 
     // Begin physical upward spring return of the plunger striker head; a ball
     // is launched ONLY if it physically contacts the rising striker tip!
-    // Tuned for weighty Gravity=760 so medium-to-strong pulls drop naturally across
-    // the F-L-X Skill Shot lanes and Tesla Bumpers.
+    // Strong spring impulse rips around the upper arch into the rubber skill-shot
+    // deflector pins and F-L-X lanes across varied pull strengths.
     m_plungerLaunchPower = power;
-    m_plungerVel = -(990.0 + power * 390.0);
+    m_plungerVel = -(1140.0 + power * 580.0);
     m_plungerSnapping = true;
     return true;
 }
@@ -590,8 +602,15 @@ void PinballPhysics::resolveWallCollision(PinballBall &ball, const WallSegment &
             emitSparks(cx, cy, 10, 240.0, true);
             events.append({PhysicsEventType::SlingshotHit, wall.slingshotId, cx, cy, impactSpeed});
         } else {
-            ball.vx -= (1.0 + wall.restitution) * vn * nx;
-            ball.vy -= (1.0 + wall.restitution) * vn * ny;
+            double effRest = wall.restitution;
+            // Flexible spring-wire one-way gate at the top arch: absorbs varying
+            // horizontal momentum and scatters high-speed launches across F, L, and X!
+            const bool isTopWireGate = wall.oneWay && ball.y < 130.0 && ball.x < 200.0 && impactSpeed > 150.0;
+            if (isTopWireGate)
+                effRest = 0.14 + randUnit() * 0.58;
+
+            ball.vx -= (1.0 + effRest) * vn * nx;
+            ball.vy -= (1.0 + effRest) * vn * ny;
             // Time-scaled low rolling friction keeps inlanes and rails silky fast
             // instead of feeling sticky at 480 Hz sub-stepping.
             const double tx = -ny;
@@ -603,6 +622,13 @@ void PinballPhysics::resolveWallCollision(PinballBall &ball, const WallSegment &
             // Prevent balls from ever balancing dead-center atop a vertical post tip.
             if (std::abs(nx) < 0.06 && ny < -0.94 && std::abs(ball.vx) < 28.0)
                 ball.vx += (ball.x >= cx ? 38.0 : -38.0);
+            if (isTopWireGate) {
+                // Realistic flexible wire-flapper scatter: rebounding balls span
+                // evenly across F (soft absorption), L (mid arc), and X (lively arc)!
+                const double r = randUnit();
+                ball.vx = 85.0 + r * 425.0;
+                ball.vy = -100.0 * r + 35.0 + (randUnit() - 0.5) * 40.0;
+            }
             if (impactSpeed > 260.0) {
                 emitSparks(cx, cy, 4, 140.0, false);
                 events.append({PhysicsEventType::WallHit, -1, cx, cy, impactSpeed});
@@ -656,24 +682,25 @@ void PinballPhysics::resolveFlipperCollision(PinballBall &ball, const Flipper &f
             // hitting near the base (t -> 0) fires tighter up the near side.
             double shotDeg = -90.0;
             if (flipper.id == 0)
-                shotDeg = -104.0 + 60.0 * t; // base: up-left (-104), tip: up-right (-44 -> Time Portal Ramp!)
+                shotDeg = -94.0 + 42.0 * t; // base: straight up (-94), mid: center F-L-X, tip: up-right (-52 -> Time Portal Ramp!)
             else if (flipper.id == 1)
-                shotDeg = -76.0 - 60.0 * t;  // base: up-right (-76), tip: up-left (-136 -> Left Orbit!)
+                shotDeg = -86.0 - 42.0 * t; // base: straight up (-86), mid: center F-L-X, tip: up-left (-128 -> Left Orbit!)
             else
                 shotDeg = -132.0 - 44.0 * t; // upper-right: base -> Clock Lock, tip -> Cybertruck Ramp!
 
             const double shotRad = degToRad(shotDeg);
             const double powerScale = qBound(0.42, std::abs(flipper.angularVelocity) / FlipperUpSpeed, 1.25);
-            const double leverage = 0.68 + 0.56 * t;
-            const double speed = (740.0 + 420.0 * leverage) * powerScale;
+            const double leverage = 0.78 + 0.48 * t;
+            const double speed = (900.0 + 470.0 * leverage) * powerScale;
 
-            // Blend 74% precision conic-tip aim with 26% rubber-cushioned reflected physics.
+            // Blend 80% precision conic-tip aim with 20% rubber-cushioned reflected physics
+            // so clean shots climb all the way into the upper Time Sector & F-L-X lanes!
             const double rawImpulse = -1.52 * relVn;
             const double physVx = ball.vx + rawImpulse * nx + surfVx * 0.24;
             const double physVy = ball.vy + rawImpulse * ny + surfVy * 0.24;
 
-            ball.vx = std::cos(shotRad) * speed * 0.74 + physVx * 0.26;
-            ball.vy = std::sin(shotRad) * speed * 0.74 + physVy * 0.26;
+            ball.vx = std::cos(shotRad) * speed * 0.80 + physVx * 0.20;
+            ball.vy = std::sin(shotRad) * speed * 0.80 + physVy * 0.20;
 
             emitSparks(cx, cy, 8, 220.0, true);
             events.append({PhysicsEventType::FlipperHit, flipper.id, cx, cy, std::hypot(ball.vx, ball.vy)});
@@ -802,7 +829,7 @@ void PinballPhysics::stepBallPhysics(PinballBall &ball, double dt, QVector<Physi
 
     // 3. Standard gravity + realistic weighted steel-ball rolling inertia.
     ball.vy += Gravity * dt;
-    const double drag = std::pow(0.9978, dt * 60.0);
+    const double drag = std::pow(0.9988, dt * 60.0);
     ball.vx *= drag;
     ball.vy *= drag;
 
@@ -825,10 +852,10 @@ void PinballPhysics::stepBallPhysics(PinballBall &ball, double dt, QVector<Physi
         if (ball.y + ball.radius >= contactY) {
             ball.y = contactY - ball.radius;
             if (m_plungerSnapping && m_plungerVel < -120.0) {
-                // Realistic slight mechanical spring-release variance so repeated
-                // plunges naturally explore X, L, and F skill-shot lanes.
-                ball.vy = m_plungerVel + (randUnit() - 0.5) * 64.0;
-                ball.vx = (randUnit() - 0.5) * 18.0;
+                // Realistic mechanical spring-release speed & slight lane angle variance
+                // so repeated plunges naturally explore F, L, and X skill-shot lanes.
+                ball.vy = m_plungerVel + (randUnit() - 0.5) * 260.0;
+                ball.vx = (randUnit() - 0.5) * 52.0;
                 emitSparks(ball.x, contactY, 10, 220.0, true);
                 events.append({PhysicsEventType::PlungerStrike, ball.id, ball.x, contactY, m_plungerLaunchPower});
                 // Striker transfers its momentum into the ball and recoils slightly.
@@ -870,6 +897,42 @@ void PinballPhysics::stepBallPhysics(PinballBall &ball, double dt, QVector<Physi
             bumper.flash = 1.0;
             emitSparks(bumper.center.x() + nx * bumper.radius, bumper.center.y() + ny * bumper.radius, 12, 300.0, true);
             events.append({PhysicsEventType::BumperHit, bumper.id, bumper.center.x(), bumper.center.y(), outSpeed});
+        }
+    }
+
+    // 7a. Upper-arch rubber skill-shot deflector pins (scatter launches & top shots
+    // organically across F, L, and X with lively rubber rebound and slight spin jitter).
+    for (const QPointF &pin : m_topPins) {
+        const double dx = ball.x - pin.x();
+        const double dy = ball.y - pin.y();
+        const double minDist = ball.radius + m_topPinRadius;
+        const double distSq = dx * dx + dy * dy;
+        if (distSq < minDist * minDist && distSq > 1e-9) {
+            const double dist = std::sqrt(distSq);
+            const double nx = dx / dist;
+            const double ny = dy / dist;
+            ball.x = pin.x() + nx * minDist;
+            ball.y = pin.y() + ny * minDist;
+            const double vn = ball.vx * nx + ball.vy * ny;
+            if (vn < 0.0) {
+                const double impact = -vn;
+                ball.vx -= 1.68 * vn * nx;
+                ball.vy -= 1.68 * vn * ny;
+                // Slight spin scatter off the rounded rubber sleeve so identical launches diverge naturally.
+                const double jitter = (randUnit() - 0.5) * 0.32;
+                const double c = std::cos(jitter);
+                const double s = std::sin(jitter);
+                const double nvx = ball.vx * c - ball.vy * s;
+                const double nvy = ball.vx * s + ball.vy * c;
+                ball.vx = nvx;
+                ball.vy = nvy;
+                if (std::abs(nx) < 0.08 && ny < -0.92 && std::abs(ball.vx) < 35.0)
+                    ball.vx += (ball.x >= pin.x() ? 65.0 : -65.0);
+                if (impact > 110.0) {
+                    emitSparks(pin.x() + nx * m_topPinRadius, pin.y() + ny * m_topPinRadius, 5, 160.0, false);
+                    events.append({PhysicsEventType::WallHit, -1, pin.x(), pin.y(), impact});
+                }
+            }
         }
     }
 
@@ -1037,8 +1100,8 @@ void PinballPhysics::stepBallPhysics(PinballBall &ball, double dt, QVector<Physi
     }
 
     // 12. Cybertruck Steel Ramp entrance (sweet spot for the upper-right flipper cross-shot!).
-    if (ball.x > 30.0 && ball.x < 108.0 && ball.y > 344.0 && ball.y < 412.0 &&
-        (ball.vx < -115.0 || ball.x < 54.0)) {
+    if (ball.x > 64.0 && ball.x < 118.0 && ball.y > 344.0 && ball.y < 414.0 &&
+        (ball.vx < -90.0 || ball.x < 84.0)) {
         ball.onRamp = true;
         ball.rampId = 0;
         ball.rampProgress = 0.0;
@@ -1051,8 +1114,8 @@ void PinballPhysics::stepBallPhysics(PinballBall &ball, double dt, QVector<Physi
 
     // 12b. Time Portal Ramp entrance (right-center shot from bottom-left flipper tip!).
     // Sends the ball into the Past/Future Time-Warp Era Zone and drops onto Upper-Right Flipper!
-    if (m_portalCooldown <= 0.0 && ball.x > 376.0 && ball.x < 438.0 && ball.y > 326.0 && ball.y < 386.0 &&
-        ball.vy < -175.0) {
+    if (m_portalCooldown <= 0.0 && ball.x > 368.0 && ball.x < 444.0 && ball.y > 320.0 && ball.y < 394.0 &&
+        ball.vy < -145.0) {
         ball.onRamp = true;
         ball.rampId = 1;
         ball.rampProgress = 0.0;

@@ -628,7 +628,8 @@ void PlayfieldItem::drawBallChannels(QPainter *p, const QColor &accent, const QC
             archPts.append({271.0 + std::cos(rad) * 235.0, 240.0 + std::sin(rad) * 203.0});
         }
         archPts.append({36.0, 290.0});
-        archPts.append({36.0, 326.0});
+        archPts.append({38.0, 370.0});
+        archPts.append({40.0, 446.0});
         drawPhysicalTrack(archPts, 17.5, cyan);
     }
 
@@ -910,8 +911,8 @@ void PlayfieldItem::drawChannelEntrancesStatic(QPainter *p, const QColor &accent
     // Flared translucent polycarbonate entrance arch & bolted chrome guide posts.
     {
         QPainterPath arch;
-        arch.moveTo(108.0, 344.0);
-        arch.quadTo(92.0, 382.0, 100.0, 422.0);
+        arch.moveTo(112.0, 348.0);
+        arch.quadTo(96.0, 386.0, 104.0, 424.0);
         p->setBrush(Qt::NoBrush);
         QColor glow = accent;
         glow.setAlpha(155);
@@ -919,8 +920,8 @@ void PlayfieldItem::drawChannelEntrancesStatic(QPainter *p, const QColor &accent
         p->drawPath(arch);
         p->setPen(QPen(QColor("#eef6ff"), 2.0, Qt::SolidLine, Qt::RoundCap));
         p->drawPath(arch);
-        drawChromePost(p, {108.0, 344.0}, 5.8, accent);
-        drawChromePost(p, {100.0, 422.0}, 5.8, accent);
+        drawChromePost(p, {112.0, 348.0}, 5.8, accent);
+        drawChromePost(p, {104.0, 424.0}, 5.8, accent);
     }
 
     // 2. Time Portal Ramp Entrance (mouth (376,360) .. (438,344)):
@@ -946,12 +947,13 @@ void PlayfieldItem::drawChannelEntrancesStatic(QPainter *p, const QColor &accent
         drawChromePost(p, {438.0, 344.0}, 5.6, portalCol);
     }
 
-    // 3. Left Orbit 88 MPH Channel Entry collar & brushed steel deflector lip.
+    // 3. Open Left Orbit 88 MPH Channel Entry plate along the left highway (x = 18..64).
     drawRivetedFlap(
-        QPolygonF({{21.0, 323.0}, {75.0, 328.0}, {74.0, 338.0}, {21.0, 332.0}}),
-        {{32.0, 329.0}, {48.0, 331.0}, {64.0, 333.0}},
+        QPolygonF({{21.0, 412.0}, {61.0, 415.0}, {60.0, 426.0}, {21.0, 423.0}}),
+        {{29.0, 418.0}, {41.0, 419.0}, {53.0, 420.0}},
         cyan);
-    drawChromePost(p, {76.0, 316.0}, 5.2, cyan);
+    drawChromePost(p, {64.0, 338.0}, 5.2, cyan);
+    drawChromePost(p, {64.0, 414.0}, 5.2, cyan);
 
     p->restore();
 }
@@ -963,8 +965,8 @@ void PlayfieldItem::drawTimeSectorStatic(QPainter *p, const QColor &accent, cons
                            : era == "2085" ? cyan
                                            : accent;
 
-    // Smooth translucent glowing glass light-bar across the center Flux Gate.
-    QLinearGradient gateGrad(194.0, 452.0, 354.0, 452.0);
+    // Smooth translucent glowing glass light-bar across the widened center Flux Gate.
+    QLinearGradient gateGrad(174.0, 448.0, 364.0, 448.0);
     QColor gMid = sectorCol;
     gMid.setAlpha(120);
     gateGrad.setColorAt(0.0, Qt::transparent);
@@ -973,7 +975,7 @@ void PlayfieldItem::drawTimeSectorStatic(QPainter *p, const QColor &accent, cons
     gateGrad.setColorAt(0.75, gMid);
     gateGrad.setColorAt(1.0, Qt::transparent);
     p->setPen(QPen(QBrush(gateGrad), 2.5, Qt::SolidLine, Qt::RoundCap));
-    p->drawLine(QPointF(194.0, 452.0), QPointF(354.0, 452.0));
+    p->drawLine(QPointF(174.0, 448.0), QPointF(364.0, 448.0));
 
     // Recessed polycarbonate pill lens for the Time Sector era indicator (no bare floating text!).
     drawPillInsert(p, QRectF(204.0, 408.0, 140.0, 18.0), sectorCol, 0.35,
@@ -1362,7 +1364,7 @@ void PlayfieldItem::drawStaticRailsAndPosts(QPainter *p, const QColor &accent) c
     // Bolted chrome posts on inlane divider tips & Time Sector corners.
     for (const QPointF &post : QVector<QPointF>{
              {54, 736}, {54, 793}, {450, 694}, {450, 793},
-             {188, 458}, {468, 428}}) {
+             {168, 448}, {468, 428}}) {
         drawChromePost(p, post, 5.2, accent);
     }
     p->restore();
@@ -1371,11 +1373,12 @@ void PlayfieldItem::drawStaticRailsAndPosts(QPainter *p, const QColor &accent) c
 QPointF PlayfieldItem::project3D(double x, double y, double z, bool view3D) const {
     if (!view3D)
         return {x, y};
-    // True 3D pinhole perspective projection for a classic 6-degree inclined
+    // True 3D pinhole perspective projection for a classic 6-degree upward-inclined
     // pinball playfield viewed from a standing player's viewpoint at the lockbar!
-    // Effective view pitch combines the 6° table slope with the standing eye angle (21° total).
-    constexpr double sinA = 0.35836795; // sin(21 deg)
-    constexpr double cosA = 0.93358043; // cos(21 deg)
+    // Standing eye pitch (~15°) MINUS the 6° upward backbox slope = 9° effective pitch
+    // (top of the playfield rises UP toward the player rather than sinking away).
+    constexpr double sinA = 0.15643447; // sin(9 deg)
+    constexpr double cosA = 0.98768834; // cos(9 deg)
     constexpr double focal = 2150.0;
     constexpr double camDist = 2280.0;
 
@@ -1390,8 +1393,8 @@ QPointF PlayfieldItem::project3D(double x, double y, double z, bool view3D) cons
 double PlayfieldItem::perspectiveScale3D(double y, double z, bool view3D) const {
     if (!view3D)
         return 1.0;
-    constexpr double sinA = 0.35836795;
-    constexpr double cosA = 0.93358043;
+    constexpr double sinA = 0.15643447; // sin(9 deg)
+    constexpr double cosA = 0.98768834; // cos(9 deg)
     constexpr double focal = 2150.0;
     constexpr double camDist = 2280.0;
     const double wy = 500.0 - y;
@@ -1546,15 +1549,15 @@ void PlayfieldItem::drawCabinet3DForeground(QPainter *p, const QColor &accent, c
     p->drawLine(project3D(-14.0, 10.0, wallH, true), project3D(-14.0, 996.0, wallH, true));
     p->drawLine(project3D(554.0, 10.0, wallH, true), project3D(554.0, 996.0, wallH, true));
 
-    // 4. Iconic Thick Brushed Stainless-Steel Front Lockbar (y = 996..1026, curving over the front cabinet lip!).
+    // 4. Iconic Thick Brushed Stainless-Steel Front Lockbar (beveled forward for 9° camera readability).
     const QPolygonF lockTop({project3D(-16.0, 996.0, wallH + 2.0, true),
                              project3D(556.0, 996.0, wallH + 2.0, true),
                              project3D(558.0, 1018.0, wallH - 6.0, true),
                              project3D(-18.0, 1018.0, wallH - 6.0, true)});
     const QPolygonF lockFront({project3D(-18.0, 1018.0, wallH - 6.0, true),
                                project3D(558.0, 1018.0, wallH - 6.0, true),
-                               project3D(558.0, 1020.0, 6.0, true),
-                               project3D(-18.0, 1020.0, 6.0, true)});
+                               project3D(558.0, 1038.0, 6.0, true),
+                               project3D(-18.0, 1038.0, 6.0, true)});
 
     QLinearGradient lbTop(0.0, lockTop[0].y(), 0.0, lockTop[2].y());
     lbTop.setColorAt(0.0, QColor("#7c91ab"));
@@ -1630,8 +1633,8 @@ void PlayfieldItem::drawHabitrail3D(QPainter *p, const QVector<QPointF> &rawPts,
     for (int i = 0; i < n; ++i) {
         const double u = static_cast<double>(i) / std::max(1, n - 1);
         const double elev = std::sin(u * M_PI);
-        const double z = 44.0 * elev;
-        const double rimZ = z + 11.0;
+        const double z = 34.0 * elev;
+        const double rimZ = z + 9.0;
 
         const QPointF prev = pts[std::max(0, i - 1)];
         const QPointF next = pts[std::min(n - 1, i + 1)];
@@ -1764,7 +1767,7 @@ void PlayfieldItem::drawHabitrail3D(QPainter *p, const QVector<QPointF> &rawPts,
     for (double frac : {0.34, 0.64}) {
         const int idx = qBound(2, static_cast<int>(std::round(frac * (n - 1))), n - 3);
         const double u = static_cast<double>(idx) / std::max(1, n - 1);
-        const double zApex = 44.0 * std::sin(u * M_PI) + 25.0;
+        const double zApex = 34.0 * std::sin(u * M_PI) + 20.0;
         const QPointF pL = leftRim[idx];
         const QPointF pR = rightRim[idx];
         const QPointF apex = project3D(pts[idx].x(), pts[idx].y(), zApex, true);
@@ -2432,10 +2435,10 @@ void PlayfieldItem::paint(QPainter *p) {
     double offsetX = 0.0;
     double offsetY = 0.0;
     if (view3D) {
-        constexpr double minX = -24.0;
-        constexpr double maxX = 564.0;
-        constexpr double minY = 50.0;
-        constexpr double maxY = 1020.0;
+        constexpr double minX = -26.0;
+        constexpr double maxX = 566.0;
+        constexpr double minY = 28.0;
+        constexpr double maxY = 1026.0;
         const double spanW = maxX - minX;
         const double spanH = maxY - minY;
         scale = std::min(static_cast<double>(w) / spanW, static_cast<double>(h) / spanH);
@@ -2731,9 +2734,9 @@ void PlayfieldItem::paint(QPainter *p) {
             const double sBase = perspectiveScale3D(b.center.y(), 0.0, true);
             const double sTop = perspectiveScale3D(b.center.y(), 24.0, true);
             const double rxB = r * sBase;
-            const double ryB = r * sBase * 0.90;
+            const double ryB = r * sBase * 0.97;
             const double rxT = r * sTop;
-            const double ryT = r * sTop * 0.90;
+            const double ryT = r * sTop * 0.97;
 
             // Playfield glow & cast shadow.
             p->setBrush(QColor(0, 0, 0, 145));
@@ -2827,7 +2830,7 @@ void PlayfieldItem::paint(QPainter *p) {
 
         // 6. Helper: true 3D perspective-scaled Chrome Steel Pinball!
         auto drawBall3D = [&](const PinballBall &b) {
-            const double rampZ = b.onRamp ? (44.0 * std::sin(qBound(0.0, b.rampProgress, 1.0) * M_PI) + 4.0) : 0.0;
+            const double rampZ = b.onRamp ? (34.0 * std::sin(qBound(0.0, b.rampProgress, 1.0) * M_PI) + 4.0) : 0.0;
             const double ballZ = b.radius + rampZ;
             const QPointF shPos = project3D(b.x + 3.0 + rampZ * 0.16, b.y + 3.5 + rampZ * 0.14, 0.0, true);
             const double sSh = perspectiveScale3D(b.y, 0.0, true);

@@ -386,6 +386,88 @@ private slots:
                  qPrintable(QString("Too many launches fell straight into Clock Tower (%1/4): %2").arg(clockLocks).arg(diag)));
     }
 
+    void physicsLaunchStrengthAndTopRandomness() {
+        // Repeated full-power launches must carry brisk upward velocity and scatter across
+        // multiple top lanes instead of repeating the exact same deterministic path.
+        bool laneHit[3] = {false, false, false};
+        double minLaunchVy = 0.0;
+        for (int trial = 0; trial < 18; ++trial) {
+            PinballPhysics phys;
+            phys.spawnBallInPlunger();
+            phys.setPlungerAnalog(1.0);
+            for (int s = 0; s < 30; ++s)
+                phys.step(1.0 / 60.0);
+            phys.releasePlunger(1.0);
+            for (int f = 0; f < 160; ++f) {
+                for (const auto &ev : phys.step(1.0 / 60.0)) {
+                    if (ev.type == PhysicsEventType::RolloverHit && ev.elementId >= 0 && ev.elementId < 3)
+                        laneHit[ev.elementId] = true;
+                }
+                if (f == 2 && !phys.balls().isEmpty())
+                    minLaunchVy = std::min(minLaunchVy, phys.balls().first().vy);
+            }
+        }
+        QVERIFY2(minLaunchVy < -1500.0, qPrintable(QString("Full launch too weak: vy=%1").arg(minLaunchVy)));
+        const int distinctLanes = (laneHit[0] ? 1 : 0) + (laneHit[1] ? 1 : 0) + (laneHit[2] ? 1 : 0);
+        QVERIFY2(distinctLanes >= 2,
+                 qPrintable(QString("Repeated full launches were too deterministic (F=%1 L=%2 X=%3)")
+                                .arg(laneHit[0]).arg(laneHit[1]).arg(laneHit[2])));
+    }
+
+    void physicsUpperTableAccessibleFromBottomFlippers() {
+        // 1. Right-flipper outer shot rips cleanly up the open Left Orbit into the top arch & F-L-X!
+        {
+            PinballPhysics phys;
+            const auto &f = phys.flippers()[1];
+            const double frac = 0.90;
+            PinballBall b;
+            b.id = 1;
+            b.x = f.pivot.x() + std::cos(f.restAngle) * f.length * frac;
+            b.y = f.pivot.y() + std::sin(f.restAngle) * f.length * frac -
+                  (f.baseRadius + (f.tipRadius - f.baseRadius) * frac + b.radius) + 1.0;
+            b.vy = 60.0;
+            b.inPlungerLane = false;
+            phys.mutableBalls().append(b);
+            phys.setRightFlipper(true);
+
+            bool orbitPass = false;
+            double minY = 1000.0;
+            for (int k = 0; k < 120; ++k) {
+                for (const auto &ev : phys.step(1.0 / 60.0))
+                    if (ev.type == PhysicsEventType::LeftOrbitPass)
+                        orbitPass = true;
+                if (!phys.balls().isEmpty())
+                    minY = std::min(minY, phys.balls().first().y);
+            }
+            QVERIFY2(orbitPass, qPrintable(QString("Right flipper tip shot did not reach Left Orbit (minY=%1)").arg(minY)));
+            QVERIFY2(minY < 180.0, qPrintable(QString("Left Orbit shot did not climb to upper arch (minY=%1)").arg(minY)));
+        }
+
+        // 2. Left-flipper mid shot climbs briskly into the upper Time Sector (y < 280).
+        {
+            PinballPhysics phys;
+            const auto &f = phys.flippers()[0];
+            const double frac = 0.35;
+            PinballBall b;
+            b.id = 1;
+            b.x = f.pivot.x() + std::cos(f.restAngle) * f.length * frac;
+            b.y = f.pivot.y() + std::sin(f.restAngle) * f.length * frac -
+                  (f.baseRadius + (f.tipRadius - f.baseRadius) * frac + b.radius) + 1.0;
+            b.vy = 60.0;
+            b.inPlungerLane = false;
+            phys.mutableBalls().append(b);
+            phys.setLeftFlipper(true);
+
+            double minY = 1000.0;
+            for (int k = 0; k < 120; ++k) {
+                phys.step(1.0 / 60.0);
+                if (!phys.balls().isEmpty())
+                    minY = std::min(minY, phys.balls().first().y);
+            }
+            QVERIFY2(minY < 280.0, qPrintable(QString("Bottom-left center shot failed to reach upper sector (minY=%1)").arg(minY)));
+        }
+    }
+
     void physicsSideOutlanesRemainFairlyOpen() {
         // Right outlane ball falling cleanly down x=468 should pass into the right outlane without being blocked!
         PinballPhysics phys;

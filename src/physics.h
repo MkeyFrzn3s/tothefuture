@@ -185,6 +185,8 @@ public:
     const QVector<WallSegment> &walls() const { return m_walls; }
     const QVector<Flipper> &flippers() const { return m_flippers; }
     const QVector<PopBumper> &bumpers() const { return m_bumpers; }
+    const QVector<QPointF> &topPins() const { return m_topPins; }
+    double topPinRadius() const { return m_topPinRadius; }
     const QVector<DropTarget> &dropTargets() const { return m_dropTargets; }
     const QVector<StandupTarget> &standupTargets() const { return m_standupTargets; }
     const QVector<RolloverLane> &rollovers() const { return m_rollovers; }
@@ -231,6 +233,8 @@ private:
     QVector<WallSegment> m_walls;
     QVector<Flipper> m_flippers;
     QVector<PopBumper> m_bumpers;
+    QVector<QPointF> m_topPins;
+    double m_topPinRadius = 5.5;
     QVector<DropTarget> m_dropTargets;
     QVector<StandupTarget> m_standupTargets;
     QVector<RolloverLane> m_rollovers;
