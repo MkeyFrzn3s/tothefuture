@@ -41,6 +41,7 @@ class Backend : public QObject {
     Q_PROPERTY(bool tilted READ tilted NOTIFY hudChanged)
     Q_PROPERTY(int tiltWarnings READ tiltWarnings NOTIFY hudChanged)
     Q_PROPERTY(bool ballInPlunger READ ballInPlunger NOTIFY hudChanged)
+    Q_PROPERTY(bool scientistMeetingActive READ scientistMeetingActive NOTIFY hudChanged)
     Q_PROPERTY(QString bannerTitle READ bannerTitle NOTIFY bannerChanged)
     Q_PROPERTY(QString bannerSubtitle READ bannerSubtitle NOTIFY bannerChanged)
     Q_PROPERTY(bool bannerVisible READ bannerVisible NOTIFY bannerChanged)
@@ -85,6 +86,10 @@ public:
     bool tilted() const { return m_tilted; }
     int tiltWarnings() const { return m_tiltWarnings; }
     bool ballInPlunger() const { return m_physics.hasBallInPlunger(); }
+    bool scientistMeetingActive() const { return m_physics.isScientistMeetingActive(); }
+    QString scientistBriefingTitle() const;
+    QString scientistBriefingLine1() const;
+    QString scientistBriefingLine2() const;
     QString bannerTitle() const { return m_bannerTitle; }
     QString bannerSubtitle() const { return m_bannerSubtitle; }
     bool bannerVisible() const { return m_bannerTimer > 0.0; }
@@ -256,5 +261,6 @@ private:
     int m_lastHudProgress = -1;
     bool m_lastHudBallSave = false;
     bool m_lastHudInPlunger = false;
+    bool m_lastHudScientistMeeting = false;
     QString m_lastHudEra;
 };

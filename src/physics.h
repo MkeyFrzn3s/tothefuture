@@ -30,6 +30,7 @@ struct PinballBall {
     int rampNodesAwarded = 0;
     bool lockedInSaucer = false;
     double saucerTimer = 0.0;
+    bool lockedInScientistHole = false;
     double stuckTimer = 0.0;
     QVector<QPointF> trail;
 };
@@ -137,6 +138,8 @@ enum class PhysicsEventType {
     TimePortalRampShot,
     TimeWarpNodeHit,
     ClockTowerSaucer,
+    ScientistMeeting,
+    ScientistRelease,
     KickbackSaved,
     WallHit,
     FlipperHit,
@@ -174,6 +177,8 @@ public:
     bool releasePlunger(double strength);
     void setKickbackLit(bool lit) { m_kickbackLit = lit; }
     bool kickbackLit() const { return m_kickbackLit; }
+    bool isScientistMeetingActive() const;
+    bool releaseScientistMeeting();
 
     void nudge(double dx, double dy);
     void cycleRollovers(bool right);
@@ -200,6 +205,11 @@ public:
     bool hasBallInPlunger() const;
     QPointF saucerCenter() const { return m_saucerCenter; }
     double saucerRadius() const { return m_saucerRadius; }
+    QPointF scientistHoleCenter() const { return m_scientistHoleCenter; }
+    double scientistHoleRadius() const { return m_scientistHoleRadius; }
+    double scientistGlow() const { return m_scientistGlow; }
+    const QVector<QPointF> &nestPosts() const { return m_nestPosts; }
+    double nestPostRadius() const { return m_nestPostRadius; }
     QPointF centerPostPos() const { return m_centerPostPos; }
     double centerPostRadius() const { return m_centerPostRadius; }
     double centerPostFlash() const { return m_centerPostFlash; }
@@ -226,7 +236,7 @@ private:
     void stepFlippers(double dt);
     void stepBallPhysics(PinballBall &ball, double dt, QVector<PhysicsEvent> &events);
     void resolveWallCollision(PinballBall &ball, const WallSegment &wall, double dt, QVector<PhysicsEvent> &events);
-    void resolveFlipperCollision(PinballBall &ball, const Flipper &flipper, QVector<PhysicsEvent> &events);
+    void resolveFlipperCollision(PinballBall &ball, const Flipper &flipper, double dt, QVector<PhysicsEvent> &events);
     void resolveBallCollisions();
 
     QVector<PinballBall> m_balls;
@@ -235,6 +245,8 @@ private:
     QVector<PopBumper> m_bumpers;
     QVector<QPointF> m_topPins;
     double m_topPinRadius = 5.5;
+    QVector<QPointF> m_nestPosts;
+    double m_nestPostRadius = 6.0;
     QVector<DropTarget> m_dropTargets;
     QVector<StandupTarget> m_standupTargets;
     QVector<RolloverLane> m_rollovers;
@@ -245,6 +257,11 @@ private:
 
     QPointF m_saucerCenter{114.0, 246.0};
     double m_saucerRadius = 18.0;
+    QPointF m_scientistHoleCenter{422.0, 566.0};
+    double m_scientistHoleRadius = 17.5;
+    double m_scientistCooldown = 0.0;
+    double m_scientistGlow = 0.0;
+    double m_scientistGraceTimer = 0.0;
     QPointF m_centerPostPos{252.0, 948.0};
     double m_centerPostRadius = 5.5;
     double m_centerPostFlash = 0.0;

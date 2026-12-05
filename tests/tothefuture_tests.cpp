@@ -419,7 +419,7 @@ private slots:
         {
             PinballPhysics phys;
             const auto &f = phys.flippers()[1];
-            const double frac = 0.90;
+            const double frac = 0.75;
             PinballBall b;
             b.id = 1;
             b.x = f.pivot.x() + std::cos(f.restAngle) * f.length * frac;
@@ -466,6 +466,141 @@ private slots:
             }
             QVERIFY2(minY < 280.0, qPrintable(QString("Bottom-left center shot failed to reach upper sector (minY=%1)").arg(minY)));
         }
+    }
+
+    void scientistMeetingHolePausesBallAndResumesOnFlipper() {
+        QTemporaryDir dir;
+        Backend backend(dir.filePath("doc.json"), dir.path(), false);
+        backend.startGame();
+        // Arm a sequence timer so we can verify timers freeze during the briefing!
+        backend.handlePhysicsEvent({PhysicsEventType::LeftOrbitPass, 0, 44, 220, 760.0});
+        QVERIFY(backend.sequenceTimer() > 15.0);
+
+        backend.mutablePhysics().clearBalls();
+        const QPointF hole = backend.physics().scientistHoleCenter();
+        PinballBall b;
+        b.id = 1;
+        b.x = hole.x();
+        b.y = hole.y() - 10.0;
+        b.vy = 180.0;
+        b.inPlungerLane = false;
+        backend.mutablePhysics().mutableBalls().append(b);
+
+        // Step into the hole and wait > 2 seconds: ball must stay paused and timer frozen!
+        for (int i = 0; i < 15; ++i)
+            backend.stepSimulation(1.0 / 60.0);
+        QVERIFY(backend.scientistMeetingActive());
+        const double timerAtEntry = backend.sequenceTimer();
+
+        for (int i = 0; i < 130; ++i) // >2.1 seconds reading time
+            backend.stepSimulation(1.0 / 60.0);
+        QVERIFY(backend.scientistMeetingActive());
+        QVERIFY(std::abs(backend.sequenceTimer() - timerAtEntry) < 0.05);
+        QVERIFY(!backend.scientistBriefingLine1().isEmpty());
+
+        // Moving either flipper resumes immediately and kicks the ball back into play!
+        backend.setLeftFlipper(true);
+        QVERIFY(!backend.scientistMeetingActive());
+        QVERIFY(!backend.physics().balls().isEmpty());
+        QVERIFY(backend.physics().balls().first().vx < -100.0);
+        QVERIFY(backend.physics().balls().first().vy > 100.0);
+    }
+
+    void physicsFlipperRubberBouncesFastBallAndRollsSlowBall() {
+        // 1. High-speed ball slamming onto an already-raised flipper MUST rebound
+        //    strongly off the vulcanized rubber instead of stopping immediately!
+        {
+            PinballPhysics phys;
+            phys.setLeftFlipper(true);
+            for (int i = 0; i < 12; ++i)
+                phys.step(1.0 / 60.0); // flipper fully raised & stationary
+
+            const auto &f = phys.flippers()[0];
+            PinballBall fast;
+            fast.id = 1;
+            fast.x = f.pivot.x() + std::cos(f.angle) * (f.length * 0.55);
+            fast.y = f.pivot.y() + std::sin(f.angle) * (f.length * 0.55) - 28.0;
+            fast.vx = 0.0;
+            fast.vy = 620.0;
+            fast.inPlungerLane = false;
+            phys.mutableBalls().append(fast);
+
+            double minVy = 620.0;
+            double peakReboundSpeed = 0.0;
+            for (int i = 0; i < 12; ++i) {
+                phys.step(1.0 / 60.0);
+                if (!phys.balls().isEmpty()) {
+                    const auto &cur = phys.balls().first();
+                    if (cur.vy < 0.0) {
+                        minVy = std::min(minVy, cur.vy);
+                        peakReboundSpeed = std::max(peakReboundSpeed, std::hypot(cur.vx, cur.vy));
+                    }
+                }
+            }
+            QVERIFY2(minVy < -170.0 && peakReboundSpeed > 420.0,
+                     qPrintable(QString("Fast ball stuck to raised flipper rubber instead of bouncing! minVy=%1 spd=%2")
+                                    .arg(minVy).arg(peakReboundSpeed)));
+        }
+
+        // 2. Low-speed ball landing on a raised flipper must bounce & roll dynamically
+        //    along the blade before settling rather than freezing dead on contact.
+        {
+            PinballPhysics phys;
+            phys.setLeftFlipper(true);
+            for (int i = 0; i < 12; ++i)
+                phys.step(1.0 / 60.0);
+
+            const auto &f = phys.flippers()[0];
+            PinballBall slow;
+            slow.id = 2;
+            slow.x = f.pivot.x() + std::cos(f.angle) * (f.length * 0.65);
+            slow.y = f.pivot.y() + std::sin(f.angle) * (f.length * 0.65) - 24.0;
+            slow.vx = -30.0;
+            slow.vy = 150.0;
+            slow.inPlungerLane = false;
+            phys.mutableBalls().append(slow);
+
+            bool bouncedUp = false;
+            double maxRollDist = 0.0;
+            const double startX = slow.x;
+            for (int i = 0; i < 45; ++i) {
+                phys.step(1.0 / 60.0);
+                if (!phys.balls().isEmpty()) {
+                    const auto &cur = phys.balls().first();
+                    if (cur.vy < -35.0)
+                        bouncedUp = true;
+                    maxRollDist = std::max(maxRollDist, std::abs(cur.x - startX));
+                }
+            }
+            QVERIFY2(bouncedUp, "Low-speed ball failed to bounce slightly off flipper rubber!");
+            QVERIFY2(maxRollDist > 12.0, qPrintable(QString("Low-speed ball froze on rubber: rollDist=%1").arg(maxRollDist)));
+        }
+    }
+
+    void physicsUpperBumperMayhemStaysLively() {
+        // Dropping balls out of F, L, and X into the Tesla Coil bumper nest must
+        // ignite chaotic multi-hit bouncing across the upper dome (avg >= 3 hits/drop).
+        int totalBumperHits = 0;
+        const double laneXs[3] = {201.0, 255.0, 309.0};
+        for (double lx : laneXs) {
+            PinballPhysics phys;
+            PinballBall b;
+            b.id = 1;
+            b.x = lx;
+            b.y = 140.0;
+            b.vx = 0.0;
+            b.vy = 210.0;
+            b.inPlungerLane = false;
+            phys.mutableBalls().append(b);
+
+            for (int i = 0; i < 160; ++i) {
+                for (const auto &ev : phys.step(1.0 / 60.0))
+                    if (ev.type == PhysicsEventType::BumperHit)
+                        totalBumperHits++;
+            }
+        }
+        QVERIFY2(totalBumperHits >= 9,
+                 qPrintable(QString("Expected energetic upper bumper mayhem (>=9 hits across F/L/X), got %1").arg(totalBumperHits)));
     }
 
     void physicsSideOutlanesRemainFairlyOpen() {

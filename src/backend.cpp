@@ -54,6 +54,40 @@ QString Backend::storyObjective() const {
     }
 }
 
+QString Backend::scientistBriefingTitle() const {
+    return tr("DOC'S LAB  •  CH.%1: %2").arg(m_storyChapter).arg(storyTitle().section(". ", 1));
+}
+
+QString Backend::scientistBriefingLine1() const {
+    switch (m_storyChapter) {
+    case 1:
+        return tr("SHOOT LEFT ORBIT (CYAN ARROWS) OR CYBER RAMP (%1/%2)").arg(m_storyProgress).arg(storyTarget());
+    case 2:
+        return tr("HIT 1-9-5 LEFT TARGETS + UPPER TESLA BUMPERS (%1/%2)").arg(m_storyProgress).arg(storyTarget());
+    case 3:
+        return tr("HIT RIGHT BULLY TARGETS OR LEFT ORBIT (%1/%2)").arg(m_storyProgress).arg(storyTarget());
+    case 4:
+        return tr("USE TIME PORTAL -> UPPER FLIPPER -> CYBER RAMP (%1/%2)").arg(m_storyProgress).arg(storyTarget());
+    case 5:
+        if (!m_multiballActive)
+            return tr("SHOOT CLOCK TOWER LOCK (UPPER LEFT) FOR 3-BALL MULTIBALL!");
+        return tr("RIP RAMPS & ORBIT FOR 1.21 GW JACKPOTS (%1/%2)").arg(m_storyProgress).arg(storyTarget());
+    default:
+        return storyObjective().toUpper();
+    }
+}
+
+QString Backend::scientistBriefingLine2() const {
+    switch (m_storyChapter) {
+    case 1: return tr("TIP: AIM UP LEFT ORBIT OR CENTER FOR F-L-X BOUNCE MAYHEM!");
+    case 2: return tr("TIP: CLEAR 1-9-5 TO RELIGHT LEFT KICKBACK & MULTIPLIER!");
+    case 3: return tr("TIP: SEQUENCE ORBIT -> CYBER -> PORTAL FOR +250K & +1X!");
+    case 4: return tr("TIP: UPPER FLIPPER CROSS-SHOTS NAIL THE CYBERTRUCK RAMP!");
+    case 5: return tr("TIP: CYCLE F-L-X LANES WITH FLIPPERS FOR UP TO 8X BONUS!");
+    default: return tr("REACH 88 MPH TO ENGAGE THE FLUX CAPACITOR!");
+    }
+}
+
 void Backend::startGame() {
     m_physics.resetTable();
     m_score = 0;
@@ -134,6 +168,13 @@ void Backend::togglePause() {
 void Backend::setLeftFlipper(bool pressed) {
     if (m_gameState != "playing")
         return;
+    if (pressed && !m_leftHeld && m_physics.isScientistMeetingActive()) {
+        if (m_physics.releaseScientistMeeting()) {
+            m_audio.playSfx(SoundEffect::Launch, 0.72f, 1.12f);
+            m_gamepad.rumble(0.28f, 0.45f, 80);
+            emit hudChanged();
+        }
+    }
     if (pressed != m_leftHeld) {
         m_leftHeld = pressed;
         if (!m_tilted)
@@ -145,6 +186,13 @@ void Backend::setLeftFlipper(bool pressed) {
 void Backend::setRightFlipper(bool pressed) {
     if (m_gameState != "playing")
         return;
+    if (pressed && !m_rightHeld && m_physics.isScientistMeetingActive()) {
+        if (m_physics.releaseScientistMeeting()) {
+            m_audio.playSfx(SoundEffect::Launch, 0.72f, 1.12f);
+            m_gamepad.rumble(0.28f, 0.45f, 80);
+            emit hudChanged();
+        }
+    }
     if (pressed != m_rightHeld) {
         m_rightHeld = pressed;
         if (!m_tilted)
@@ -783,6 +831,20 @@ void Backend::handlePhysicsEvent(const PhysicsEvent &ev) {
         }
         break;
 
+    case PhysicsEventType::ScientistMeeting:
+        awardPoints(10000);
+        m_audio.playSfx(SoundEffect::SaucerLock, 0.85f, 1.15f);
+        m_gamepad.rumble(0.35f, 0.55f, 120);
+        m_bannerTimer = 0.0;
+        emit bannerChanged();
+        emit hudChanged();
+        break;
+
+    case PhysicsEventType::ScientistRelease:
+        m_audio.playSfx(SoundEffect::Launch, 0.72f, 1.12f);
+        emit hudChanged();
+        break;
+
     case PhysicsEventType::KickbackSaved:
         awardPoints(15000);
         m_audio.playSfx(SoundEffect::Kickback, 0.92f);
@@ -906,27 +968,31 @@ void Backend::stepSimulation(double dt) {
         return;
     }
 
-    // Decay timers.
-    if (m_ballSaveTimer > 0.0)
-        m_ballSaveTimer = std::max(0.0, m_ballSaveTimer - clampedDt);
-    if (m_eraWarpTimer > 0.0)
-        m_eraWarpTimer = std::max(0.0, m_eraWarpTimer - clampedDt);
-    if (m_skillShotTimer > 0.0)
-        m_skillShotTimer = std::max(0.0, m_skillShotTimer - clampedDt);
-    if (m_comboTimer > 0.0) {
-        m_comboTimer = std::max(0.0, m_comboTimer - clampedDt);
-        if (m_comboTimer == 0.0)
-            m_comboCount = 0;
+    // Decay timers (paused during a Scientist Lab Meeting so the player can
+    // read Doc's mission instructions on the upper DMD without losing timers!).
+    const bool inMeeting = m_physics.isScientistMeetingActive();
+    if (!inMeeting) {
+        if (m_ballSaveTimer > 0.0)
+            m_ballSaveTimer = std::max(0.0, m_ballSaveTimer - clampedDt);
+        if (m_eraWarpTimer > 0.0)
+            m_eraWarpTimer = std::max(0.0, m_eraWarpTimer - clampedDt);
+        if (m_skillShotTimer > 0.0)
+            m_skillShotTimer = std::max(0.0, m_skillShotTimer - clampedDt);
+        if (m_comboTimer > 0.0) {
+            m_comboTimer = std::max(0.0, m_comboTimer - clampedDt);
+            if (m_comboTimer == 0.0)
+                m_comboCount = 0;
+        }
+        if (m_sequenceTimer > 0.0) {
+            m_sequenceTimer = std::max(0.0, m_sequenceTimer - clampedDt);
+            if (m_sequenceTimer == 0.0)
+                m_sequenceStep = 0;
+        }
+        if (m_speedArrowTimer > 0.0)
+            m_speedArrowTimer = std::max(0.0, m_speedArrowTimer - clampedDt);
+        if (m_dmdTimer > 0.0)
+            m_dmdTimer = std::max(0.0, m_dmdTimer - clampedDt);
     }
-    if (m_sequenceTimer > 0.0) {
-        m_sequenceTimer = std::max(0.0, m_sequenceTimer - clampedDt);
-        if (m_sequenceTimer == 0.0)
-            m_sequenceStep = 0;
-    }
-    if (m_speedArrowTimer > 0.0)
-        m_speedArrowTimer = std::max(0.0, m_speedArrowTimer - clampedDt);
-    if (m_dmdTimer > 0.0)
-        m_dmdTimer = std::max(0.0, m_dmdTimer - clampedDt);
     if (m_nudgeCooldown > 0.0)
         m_nudgeCooldown = std::max(0.0, m_nudgeCooldown - clampedDt);
     if (m_tiltCooldown > 0.0) {
@@ -936,14 +1002,14 @@ void Backend::stepSimulation(double dt) {
     }
 
     // Gradual Cybertruck speedometer bleed when not actively hitting orbits/ramps.
-    if (m_speedMph > 0.0 && !m_physics.hasBallInPlunger()) {
+    if (!inMeeting && m_speedMph > 0.0 && !m_physics.hasBallInPlunger()) {
         m_speedMph = std::max(0.0, m_speedMph - clampedDt * 2.4);
         if (m_speedMph < 70.0)
             m_hit88Announced = false;
     }
 
     // Staggered Multiball launches from the Clock Tower saucer.
-    if (m_multiballPendingSpawns > 0) {
+    if (!inMeeting && m_multiballPendingSpawns > 0) {
         m_multiballReleaseTimer -= clampedDt;
         if (m_multiballReleaseTimer <= 0.0) {
             m_physics.spawnExtraBallFromSaucer();
@@ -968,9 +1034,11 @@ void Backend::stepSimulation(double dt) {
     const int curSpeed = speedMph();
     const bool curBallSave = ballSaveActive();
     const bool curInPlunger = ballInPlunger();
+    const bool curMeeting = scientistMeetingActive();
     if (hudDirty || m_score != m_lastHudScore || curSpeed != m_lastHudSpeed || m_ball != m_lastHudBall ||
         m_storyChapter != m_lastHudChapter || m_storyProgress != m_lastHudProgress ||
-        curBallSave != m_lastHudBallSave || curInPlunger != m_lastHudInPlunger || m_timeEra != m_lastHudEra) {
+        curBallSave != m_lastHudBallSave || curInPlunger != m_lastHudInPlunger ||
+        curMeeting != m_lastHudScientistMeeting || m_timeEra != m_lastHudEra) {
         m_lastHudScore = m_score;
         m_lastHudSpeed = curSpeed;
         m_lastHudBall = m_ball;
@@ -978,6 +1046,7 @@ void Backend::stepSimulation(double dt) {
         m_lastHudProgress = m_storyProgress;
         m_lastHudBallSave = curBallSave;
         m_lastHudInPlunger = curInPlunger;
+        m_lastHudScientistMeeting = curMeeting;
         m_lastHudEra = m_timeEra;
         emit hudChanged();
     }
@@ -1014,6 +1083,13 @@ void Backend::pollGamepad() {
         const bool nowLeft = pad.leftTrigger > 0.12;
         if (nowLeft != m_padLeftActive) {
             m_padLeftActive = nowLeft;
+            if (nowLeft && m_physics.isScientistMeetingActive()) {
+                if (m_physics.releaseScientistMeeting()) {
+                    m_audio.playSfx(SoundEffect::Launch, 0.72f, 1.12f);
+                    m_gamepad.rumble(0.28f, 0.45f, 80);
+                    emit hudChanged();
+                }
+            }
             if (!m_tilted) {
                 m_audio.playSfx(nowLeft ? SoundEffect::FlipperUp : SoundEffect::FlipperDown,
                                 nowLeft ? static_cast<float>(0.40 + 0.35 * pad.leftTrigger) : 0.32f, 0.98f);
@@ -1029,6 +1105,13 @@ void Backend::pollGamepad() {
         const bool nowRight = pad.rightTrigger > 0.12;
         if (nowRight != m_padRightActive) {
             m_padRightActive = nowRight;
+            if (nowRight && m_physics.isScientistMeetingActive()) {
+                if (m_physics.releaseScientistMeeting()) {
+                    m_audio.playSfx(SoundEffect::Launch, 0.72f, 1.12f);
+                    m_gamepad.rumble(0.28f, 0.45f, 80);
+                    emit hudChanged();
+                }
+            }
             if (!m_tilted) {
                 m_audio.playSfx(nowRight ? SoundEffect::FlipperUp : SoundEffect::FlipperDown,
                                 nowRight ? static_cast<float>(0.42 + 0.35 * pad.rightTrigger) : 0.32f, 1.04f);

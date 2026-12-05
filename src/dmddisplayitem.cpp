@@ -556,6 +556,108 @@ void DmdDisplayItem::drawCutscene(QPainter *p, const QRectF &r, const QString &c
     p->restore();
 }
 
+void DmdDisplayItem::drawScientistBriefing(QPainter *p, const QRectF &r, const QColor &amber, const QColor &cyan) const {
+    if (!m_backend)
+        return;
+
+    const double pulse = 0.5 + 0.5 * std::sin(m_backend->fluxPulse() * 3.2);
+    p->save();
+
+    // Subtle cyan lab-console phosphor glow behind the scientist portrait.
+    QRadialGradient bg(r.left() + 44.0, r.center().y(), 64.0);
+    QColor g0 = cyan;
+    g0.setAlpha(static_cast<int>(45 + 35 * pulse));
+    bg.setColorAt(0.0, g0);
+    bg.setColorAt(1.0, Qt::transparent);
+    p->fillRect(r, bg);
+
+    // 1. Left retro-DMD Scientist ("Doc") portrait frame with spiky hair & glowing goggles!
+    const QRectF frame(r.left() + 6.0, r.top() + 6.0, 68.0, r.height() - 12.0);
+    p->setBrush(QColor("#0a101b"));
+    p->setPen(QPen(cyan, 1.5));
+    p->drawRoundedRect(frame, 4.0, 4.0);
+
+    const double sx = frame.center().x();
+    const double sy = frame.center().y() + 2.0;
+
+    // Wild spiky white scientist hair radiating around head.
+    p->setPen(QPen(QColor("#eef6ff"), 2.4, Qt::SolidLine, Qt::RoundCap));
+    for (int i = -4; i <= 4; ++i) {
+        const double ang = -M_PI * 0.5 + i * 0.34;
+        const double rIn = 11.0;
+        const double rOut = 21.0 + (std::abs(i) % 2 == 0 ? 3.5 : 0.0);
+        p->drawLine(QPointF(sx + std::cos(ang) * rIn, sy - 4.0 + std::sin(ang) * rIn),
+                    QPointF(sx + std::cos(ang) * rOut, sy - 4.0 + std::sin(ang) * rOut));
+    }
+
+    // Lab coat collar & shoulders.
+    QPainterPath coat;
+    coat.moveTo(sx - 20.0, frame.bottom() - 2.0);
+    coat.lineTo(sx - 12.0, sy + 12.0);
+    coat.lineTo(sx + 12.0, sy + 12.0);
+    coat.lineTo(sx + 20.0, frame.bottom() - 2.0);
+    coat.closeSubpath();
+    p->setBrush(QColor("#d5e2f2"));
+    p->setPen(QPen(QColor("#384a64"), 1.0));
+    p->drawPath(coat);
+
+    // Head silhouette.
+    p->setBrush(QColor("#e8b892"));
+    p->setPen(QPen(QColor("#1c2432"), 1.0));
+    p->drawEllipse(QPointF(sx, sy - 2.0), 11.5, 13.5);
+
+    // Glowing cyan/amber lab goggles over eyes!
+    p->setPen(QPen(QColor("#3a4a62"), 2.0));
+    p->drawLine(QPointF(sx - 12.0, sy - 5.0), QPointF(sx + 12.0, sy - 5.0));
+    p->setBrush(pulse > 0.5 ? cyan : amber);
+    p->setPen(QPen(QColor("#eef6ff"), 1.2));
+    p->drawEllipse(QPointF(sx - 4.8, sy - 5.0), 4.2, 3.6);
+    p->drawEllipse(QPointF(sx + 4.8, sy - 5.0), 4.2, 3.6);
+
+    // Animated talking mouth.
+    p->setBrush(QColor("#1a1f2c"));
+    p->setPen(Qt::NoPen);
+    p->drawEllipse(QPointF(sx, sy + 5.2), 3.6, 1.4 + 1.4 * pulse);
+
+    // 2. Right side: Crisp mission briefing text & flipper resume prompt!
+    const QRectF textArea(frame.right() + 8.0, r.top() + 4.0, r.right() - frame.right() - 14.0, r.height() - 8.0);
+
+    QFont titleF("monospace");
+    titleF.setPixelSize(11);
+    titleF.setBold(true);
+    p->setFont(titleF);
+    p->setPen(amber);
+    p->drawText(QRectF(textArea.left(), textArea.top(), textArea.width(), 15.0),
+                Qt::AlignLeft | Qt::AlignVCenter, m_backend->scientistBriefingTitle());
+
+    QFont bodyF("monospace");
+    bodyF.setPixelSize(10);
+    bodyF.setBold(true);
+    p->setFont(bodyF);
+    p->setPen(QColor("#ffffff"));
+    p->drawText(QRectF(textArea.left(), textArea.top() + 16.0, textArea.width(), 24.0),
+                Qt::AlignLeft | Qt::AlignVCenter | Qt::TextWordWrap, m_backend->scientistBriefingLine1());
+
+    QFont tipF("monospace");
+    tipF.setPixelSize(9);
+    tipF.setBold(true);
+    p->setFont(tipF);
+    p->setPen(cyan);
+    p->drawText(QRectF(textArea.left(), textArea.top() + 41.0, textArea.width(), 18.0),
+                Qt::AlignLeft | Qt::AlignVCenter | Qt::TextWordWrap, m_backend->scientistBriefingLine2());
+
+    // Pulsing bottom resume bar.
+    const QRectF resumeBar(textArea.left(), textArea.bottom() - 16.0, textArea.width(), 16.0);
+    p->setBrush(QColor(amber.red(), amber.green(), amber.blue(), static_cast<int>(28 + 42 * pulse)));
+    p->setPen(QPen(amber, 1.1));
+    p->drawRoundedRect(resumeBar, 3.0, 3.0);
+    p->setFont(titleF);
+    p->setPen(pulse > 0.45 ? QColor("#ffffff") : amber);
+    p->drawText(resumeBar, Qt::AlignCenter, QStringLiteral("▶  MOVE ANY FLIPPER TO RESUME"));
+
+    p->restore();
+}
+
 void DmdDisplayItem::paint(QPainter *p) {
     const int w = static_cast<int>(std::round(width()));
     const int h = static_cast<int>(std::round(height()));
@@ -570,18 +672,22 @@ void DmdDisplayItem::paint(QPainter *p) {
     p->fillRect(r, QColor("#06080d"));
 
     if (m_backend) {
-        const double dmdTimer = m_backend->dmdTimer();
-        const double dmdDur = std::max(0.2, m_backend->dmdDuration());
-        if (dmdTimer > 0.01 && !m_backend->dmdClip().isEmpty()) {
-            const double t = qBound(0.0, 1.0 - dmdTimer / dmdDur, 1.0);
-            // Smooth arcade wipe-in / wipe-out transition.
-            const double alpha = qBound(0.0, std::min(t / 0.08, dmdTimer / 0.25), 1.0);
-            p->save();
-            p->setOpacity(alpha);
-            drawCutscene(p, r, m_backend->dmdClip(), t, amber, cyan);
-            p->restore();
+        if (m_backend->scientistMeetingActive()) {
+            drawScientistBriefing(p, r, amber, cyan);
         } else {
-            drawScoreboard(p, r, amber, cyan);
+            const double dmdTimer = m_backend->dmdTimer();
+            const double dmdDur = std::max(0.2, m_backend->dmdDuration());
+            if (dmdTimer > 0.01 && !m_backend->dmdClip().isEmpty()) {
+                const double t = qBound(0.0, 1.0 - dmdTimer / dmdDur, 1.0);
+                // Smooth arcade wipe-in / wipe-out transition.
+                const double alpha = qBound(0.0, std::min(t / 0.08, dmdTimer / 0.25), 1.0);
+                p->save();
+                p->setOpacity(alpha);
+                drawCutscene(p, r, m_backend->dmdClip(), t, amber, cyan);
+                p->restore();
+            } else {
+                drawScoreboard(p, r, amber, cyan);
+            }
         }
     }
 

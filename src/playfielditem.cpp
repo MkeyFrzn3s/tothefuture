@@ -947,13 +947,13 @@ void PlayfieldItem::drawChannelEntrancesStatic(QPainter *p, const QColor &accent
         drawChromePost(p, {438.0, 344.0}, 5.6, portalCol);
     }
 
-    // 3. Open Left Orbit 88 MPH Channel Entry plate along the left highway (x = 18..64).
+    // 3. Open Left Orbit 88 MPH Channel Entry plate along the left highway (x = 18..68).
     drawRivetedFlap(
-        QPolygonF({{21.0, 412.0}, {61.0, 415.0}, {60.0, 426.0}, {21.0, 423.0}}),
-        {{29.0, 418.0}, {41.0, 419.0}, {53.0, 420.0}},
+        QPolygonF({{21.0, 412.0}, {65.0, 415.0}, {64.0, 426.0}, {21.0, 423.0}}),
+        {{30.0, 418.0}, {43.0, 419.0}, {56.0, 420.0}},
         cyan);
-    drawChromePost(p, {64.0, 338.0}, 5.2, cyan);
-    drawChromePost(p, {64.0, 414.0}, 5.2, cyan);
+    drawChromePost(p, {68.0, 338.0}, 5.2, cyan);
+    drawChromePost(p, {68.0, 414.0}, 5.2, cyan);
 
     p->restore();
 }
@@ -1361,12 +1361,14 @@ void PlayfieldItem::drawStaticRailsAndPosts(QPainter *p, const QColor &accent) c
         drawChromePost(p, def.second, 3.9, accent);
     }
 
-    // Bolted chrome posts on inlane divider tips & Time Sector corners.
+    // Bolted chrome posts on inlane divider tips, Time Sector corners, and upper bumper-nest reflectors.
     for (const QPointF &post : QVector<QPointF>{
              {54, 736}, {54, 793}, {450, 694}, {450, 793},
              {168, 448}, {468, 428}}) {
         drawChromePost(p, post, 5.2, accent);
     }
+    for (const QPointF &nest : phys.nestPosts())
+        drawChromePost(p, nest, phys.nestPostRadius(), QColor("#38E8FF"));
     p->restore();
 }
 
@@ -2486,7 +2488,7 @@ void PlayfieldItem::paint(QPainter *p) {
     drawCircleInsert(p, {73.0, 766.0}, 10.5, accent, std::max(0.22, phys.leftInlaneFlash()));
     drawCircleInsert(p, {431.0, 766.0}, 10.5, accent, std::max(0.22, phys.rightInlaneFlash()));
 
-    // Left Orbit Speed-Trap progressive 1-2-3 arrow lens inserts!
+    // Left Orbit Speed-Trap progressive 1-2-3 arrow lens inserts + bright F-L-X entry signposts!
     const double orbitWave = 0.5 + 0.5 * std::sin(m_backend->fluxPulse() * 2.6);
     const int orbitStreak = m_backend->orbitStreak();
     const QPointF orbitPts[3] = {{58.0, 306.0}, {52.0, 274.0}, {54.0, 242.0}};
@@ -2496,6 +2498,20 @@ void PlayfieldItem::paint(QPainter *p) {
         const bool nextTarget = (i == orbitStreak);
         const double lit = earned ? 1.0 : (nextTarget ? (0.35 + 0.60 * orbitWave) : 0.14);
         drawArrowInsert(p, orbitPts[i], orbitAngles[i], 9.2, earned ? accent : cyan, lit, QString::number(i + 1));
+    }
+
+    // Clear animated F-L-X Highway Signpost Arrows:
+    // 1) Lower-left highway pointing straight up the open Left Orbit -> F-L-X!
+    // 2) Center lane chevrons pointing straight through the Flux Gate -> Bumpers & F-L-X!
+    {
+        const double flxWave0 = 0.35 + 0.65 * (0.5 + 0.5 * std::sin(m_backend->fluxPulse() * 3.0));
+        const double flxWave1 = 0.35 + 0.65 * (0.5 + 0.5 * std::sin(m_backend->fluxPulse() * 3.0 - 1.1));
+        drawArrowInsert(p, {44.0, 456.0}, -3.0, 9.6, cyan, flxWave0);
+        drawArrowInsert(p, {42.0, 392.0}, -2.0, 9.6, cyan, flxWave1);
+        drawPillInsert(p, QRectF(23.0, 469.0, 42.0, 13.0), cyan, flxWave0 * 0.9, QStringLiteral("F-L-X"));
+
+        drawArrowInsert(p, {274.0, 442.0}, 0.0, 9.0, accent, flxWave0);
+        drawArrowInsert(p, {274.0, 384.0}, 0.0, 9.4, cyan, flxWave1);
     }
 
     // Top F-L-X Rollover backlit jewel lens inserts!
@@ -2531,6 +2547,44 @@ void PlayfieldItem::paint(QPainter *p) {
         drawPillInsert(p, QRectF(sc.x() - 32.0, sc.y() + sr + 4.0, 64.0, 14.0),
                        urgent ? cyan : accent, urgent ? (0.5 + 0.5 * pulse) : (0.28 + phys.saucerGlow() * 0.7),
                        QStringLiteral("LOCK"));
+    }
+
+    // Scientist Meeting Hole below the upper-right flipper ("DOC LAB" — pauses ball for DMD briefing!).
+    {
+        const QPointF hc = phys.scientistHoleCenter();
+        const double hr = phys.scientistHoleRadius();
+        const bool meeting = m_backend->scientistMeetingActive();
+        const double pulse = meeting ? (0.65 + 0.35 * std::sin(m_backend->fluxPulse() * 4.0))
+                                     : std::max(0.28 + 0.20 * std::sin(m_backend->fluxPulse() * 2.2), phys.scientistGlow());
+
+        QRadialGradient hg(hc, hr * 1.95);
+        QColor hCol = meeting ? accent : cyan;
+        hCol.setAlphaF(0.22 + 0.58 * pulse);
+        hg.setColorAt(0.0, hCol);
+        hg.setColorAt(1.0, Qt::transparent);
+        p->setBrush(hg);
+        p->setPen(Qt::NoPen);
+        p->drawEllipse(hc, hr * 1.95, hr * 1.95);
+
+        // Recessed chrome-rimmed dark lab scoop pocket.
+        p->setBrush(QColor("#070a11"));
+        p->setPen(QPen(meeting ? accent : cyan, 2.6));
+        p->drawEllipse(hc, hr, hr);
+        p->setBrush(Qt::NoBrush);
+        p->setPen(QPen(QColor("#d5e5f7"), 1.0));
+        p->drawEllipse(hc, hr - 2.2, hr - 2.2);
+
+        // Stylized Doc Lab goggles icon inside scoop.
+        p->setBrush(meeting ? accent : cyan);
+        p->setPen(QPen(QColor("#ffffff"), 1.0));
+        p->drawEllipse(QPointF(hc.x() - 4.8, hc.y() - 0.5), 3.6, 3.2);
+        p->drawEllipse(QPointF(hc.x() + 4.8, hc.y() - 0.5), 3.6, 3.2);
+        p->setPen(QPen(QColor("#dce8f8"), 1.4));
+        p->drawLine(QPointF(hc.x() - 1.2, hc.y() - 0.5), QPointF(hc.x() + 1.2, hc.y() - 0.5));
+
+        drawPillInsert(p, QRectF(hc.x() - 31.0, hc.y() + hr + 4.0, 62.0, 13.5),
+                       meeting ? accent : cyan, meeting ? 1.0 : (0.35 + 0.55 * phys.scientistGlow()),
+                       QStringLiteral("DOC LAB"));
     }
 
     // Target backlit jewel lenses flush on playfield deck.
