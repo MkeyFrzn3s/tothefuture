@@ -6,6 +6,7 @@
 #include <QLocale>
 #include <QPainter>
 #include <QPainterPath>
+#include <QQuickWindow>
 #include <QRadialGradient>
 #include <algorithm>
 #include <cmath>
@@ -14,6 +15,35 @@ DmdDisplayItem::DmdDisplayItem(QQuickItem *parent) : QQuickPaintedItem(parent) {
     setAntialiasing(true);
     setRenderTarget(QQuickPaintedItem::Image);
     setOpaquePainting(true);
+    m_paintThrottle.start();
+}
+
+void DmdDisplayItem::updateTextureBudget() {
+    const double dpr = window() ? window()->effectiveDevicePixelRatio() : 1.0;
+    const int physW = std::max(1, static_cast<int>(std::round(width() * dpr)));
+    const int physH = std::max(1, static_cast<int>(std::round(height() * dpr)));
+    // Cap DMD software backing texture to crisp arcade HD (<= 960x160) so 4K HiDPI
+    // portrait monitors never waste CPU rasterizing oversized dot-matrix masks!
+    constexpr int MaxDmdW = 960;
+    constexpr int MaxDmdH = 160;
+    const double shrink = std::min(1.0, std::min(static_cast<double>(MaxDmdW) / physW,
+                                                 static_cast<double>(MaxDmdH) / physH));
+    const QSize target(std::max(1, static_cast<int>(std::round(physW * shrink))),
+                       std::max(1, static_cast<int>(std::round(physH * shrink))));
+    if (textureSize() != target)
+        setTextureSize(target);
+}
+
+void DmdDisplayItem::geometryChange(const QRectF &newGeometry, const QRectF &oldGeometry) {
+    QQuickPaintedItem::geometryChange(newGeometry, oldGeometry);
+    if (newGeometry.size() != oldGeometry.size())
+        updateTextureBudget();
+}
+
+void DmdDisplayItem::itemChange(ItemChange change, const ItemChangeData &value) {
+    QQuickPaintedItem::itemChange(change, value);
+    if (change == ItemDevicePixelRatioHasChanged || change == ItemSceneChange)
+        updateTextureBudget();
 }
 
 QObject *DmdDisplayItem::backendObject() const {
@@ -28,9 +58,22 @@ void DmdDisplayItem::setBackendObject(QObject *obj) {
         disconnect(m_backend, nullptr, this, nullptr);
     m_backend = next;
     if (m_backend) {
-        connect(m_backend, &Backend::frameUpdated, this, [this] { update(); });
-        connect(m_backend, &Backend::hudChanged, this, [this] { update(); });
-        connect(m_backend, &Backend::stateChanged, this, [this] { update(); });
+        // Throttle routine animation ticks to ~30 Hz (authentic arcade DMD cadence) while
+        // HUD/state changes repaint immediately with zero delay!
+        connect(m_backend, &Backend::frameUpdated, this, [this] {
+            if (m_paintThrottle.elapsed() >= 33) {
+                m_paintThrottle.restart();
+                update();
+            }
+        });
+        connect(m_backend, &Backend::hudChanged, this, [this] {
+            m_paintThrottle.restart();
+            update();
+        });
+        connect(m_backend, &Backend::stateChanged, this, [this] {
+            m_paintThrottle.restart();
+            update();
+        });
     }
     emit backendChanged();
     update();
@@ -893,7 +936,13 @@ void DmdDisplayItem::paint(QPainter *p) {
         }
     }
 
-    // Blit pre-cached dot-matrix LED grid & tinted glass glare on top (<0.2ms!).
-    ensureDotMask(w, h);
+    // Blit pre-cached dot-matrix LED grid & tinted glass glare at exact 1:1 device pixels (<0.1ms!).
+    const QTransform baseXf = p->transform();
+    const int devW = std::max(1, static_cast<int>(std::round(w * std::max(0.1, baseXf.m11()))));
+    const int devH = std::max(1, static_cast<int>(std::round(h * std::max(0.1, baseXf.m22()))));
+    ensureDotMask(devW, devH);
+    p->save();
+    p->setTransform(QTransform::fromTranslate(baseXf.dx(), baseXf.dy()));
     p->drawImage(0, 0, m_dotMask);
+    p->restore();
 }

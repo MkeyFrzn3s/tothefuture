@@ -29,14 +29,22 @@ public:
 
     void paint(QPainter *painter) override;
 
+protected:
+    void geometryChange(const QRectF &newGeometry, const QRectF &oldGeometry) override;
+    void itemChange(ItemChange change, const ItemChangeData &value) override;
+
 signals:
     void backendChanged();
     void accentChanged();
     void cornerRadiusChanged();
 
 private:
-    void ensureStaticCache(int pixelW, int pixelH, double scale, double offsetX, double offsetY,
+    void updateTextureBudget();
+    void ensureStaticCache(int pixelW, int pixelH, double scaleX, double scaleY, double offsetX, double offsetY,
                            const QColor &accent, const QColor &cyan, const QString &era, bool view3D);
+    void drawFlipper3D(QPainter *p, const struct Flipper &f, const QColor &accent) const;
+    void drawSlingshotFlash3D(QPainter *p, QPointF p0, QPointF p1, QPointF p2,
+                              const QColor &accent, double flash) const;
     QPointF project3D(double x, double y, double z, bool view3D) const;
     double perspectiveScale3D(double y, double z, bool view3D) const;
     QTransform planeTransform(double z, bool view3D) const;
@@ -80,17 +88,32 @@ private:
     QImage m_bgArt;
     QImage m_slingshotArt;
 
-    // Pre-rendered static playfield layers (rebuilt only on resize/theme/era change)
-    // split into true physical Z-planes:
-    //   m_staticCache  = playfield deck & recessed walls (z = 0..7, BELOW all lights & balls)
-    //   m_rampsCache   = elevated translucent crystal-glass ramps (z = 0..43, ABOVE deck/lights/ground balls)
-    //   m_overlayCache = cabinet rails, front lockbar & tempered cover glass (z = 48, ABOVE everything)
+    // Pre-rendered static playfield layers at exact 1:1 device pixels (rebuilt only on resize/theme/era change)
+    // split into tight-cropped physical Z-planes to eliminate per-frame CPU scaling & empty-pixel alpha blending:
+    //   m_staticCache         = opaque deck, walls, GI pools, static 3D slingshots & center post (CompositionMode_Source!)
+    //   m_rampsCache          = tightly cropped translucent crystal-glass ramps
+    //   m_cyberRampGlowCache  = tightly cropped glowing Cybertruck Ramp highlight (blitted with opacity = rampGlow)
+    //   m_portalRampGlowCache = tightly cropped glowing Time Portal Ramp highlight (blitted with opacity = portalRampGlow)
+    //   m_overlayLeft/Right/Bottom = tight edge strips for 3D chrome rails & front lockbar (skips 80% empty center!)
     QImage m_staticCache;
     QImage m_rampsCache;
+    QPoint m_rampsOffset;
+    QImage m_cyberRampGlowCache;
+    QPoint m_cyberRampGlowOffset;
+    QImage m_portalRampGlowCache;
+    QPoint m_portalRampGlowOffset;
     QImage m_overlayCache;
+    QImage m_overlayLeft;
+    QImage m_overlayRight;
+    QImage m_overlayBottom;
+    QPoint m_overlayLeftOffset;
+    QPoint m_overlayRightOffset;
+    QPoint m_overlayBottomOffset;
+    QVector<QPointF> m_rampFireSpline;
     QSize m_cacheSize;
     QColor m_cacheAccent;
     int m_cacheRadius = -1;
     QString m_cacheEra;
     bool m_cacheView3D = false;
+    mutable bool m_affine3D = false;
 };

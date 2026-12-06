@@ -11,7 +11,9 @@ Backend::Backend(const QString &highScorePath, const QString &customAudioDir, bo
       m_gamepad(enableAudio, this),
       m_highScores(highScorePath) {
     connect(&m_gamepad, &GamepadManager::connectionChanged, this, &Backend::gamepadChanged);
-    m_loopTimer.setInterval(16);
+    // 120 Hz simulation & gamepad polling halves worst-case input latency (<= 8ms) and
+    // unlocks silky 120 FPS on high-refresh displays while Qt coalesces repaints to VSync!
+    m_loopTimer.setInterval(8);
     m_loopTimer.setTimerType(Qt::PreciseTimer);
     connect(&m_loopTimer, &QTimer::timeout, this, &Backend::onTick);
     m_frameClock.start();
@@ -385,6 +387,12 @@ void Backend::setLeftFlipper(bool pressed) {
             m_audio.playSfx(pressed ? SoundEffect::FlipperUp : SoundEffect::FlipperDown, pressed ? 0.72f : 0.35f, 0.98f);
     }
     m_physics.setLeftFlipper(pressed);
+    if (pressed) {
+        // Zero-wait flipper response: advance physics immediately on press so the blade
+        // begins swinging on the very next compositor frame instead of waiting for m_loopTimer!
+        const double elapsed = static_cast<double>(m_frameClock.restart()) / 1000.0;
+        stepSimulation(std::max(0.002, elapsed));
+    }
 }
 
 void Backend::setRightFlipper(bool pressed) {
@@ -399,6 +407,10 @@ void Backend::setRightFlipper(bool pressed) {
             m_audio.playSfx(pressed ? SoundEffect::FlipperUp : SoundEffect::FlipperDown, pressed ? 0.75f : 0.35f, 1.04f);
     }
     m_physics.setRightFlipper(pressed);
+    if (pressed) {
+        const double elapsed = static_cast<double>(m_frameClock.restart()) / 1000.0;
+        stepSimulation(std::max(0.002, elapsed));
+    }
 }
 
 void Backend::setPlungerHeld(bool held) {

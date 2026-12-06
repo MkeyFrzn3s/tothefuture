@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QColor>
+#include <QElapsedTimer>
 #include <QImage>
 #include <QQuickPaintedItem>
 
@@ -27,11 +28,16 @@ public:
 
     void paint(QPainter *painter) override;
 
+protected:
+    void geometryChange(const QRectF &newGeometry, const QRectF &oldGeometry) override;
+    void itemChange(ItemChange change, const ItemChangeData &value) override;
+
 signals:
     void backendChanged();
     void accentChanged();
 
 private:
+    void updateTextureBudget();
     void ensureDotMask(int w, int h);
     void drawScoreboard(QPainter *p, const QRectF &r, const QColor &amber, const QColor &cyan) const;
     void drawScientistBriefing(QPainter *p, const QRectF &r, const QColor &amber, const QColor &cyan) const;
@@ -49,4 +55,5 @@ private:
     QColor m_accent{"#FFD60A"};
     QImage m_dotMask;
     QSize m_dotMaskSize;
+    QElapsedTimer m_paintThrottle;
 };

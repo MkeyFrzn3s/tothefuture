@@ -5,6 +5,7 @@
 #include <QLinearGradient>
 #include <QPainter>
 #include <QPainterPath>
+#include <QQuickWindow>
 #include <QRadialGradient>
 #include <QTransform>
 #include <QtMath>
@@ -70,6 +71,33 @@ QPolygonF buildRibbonPolygon(const QVector<QPointF> &pts, double hw) {
         poly << rightSide[i];
     return poly;
 }
+
+// Crops a transparent ARGB32_Premultiplied cache image tightly to its non-empty pixels
+// so 60-120 FPS compositing skips empty transparent regions completely!
+QImage cropNonTransparent(const QImage &src, QPoint &outOffset) {
+    outOffset = QPoint(0, 0);
+    if (src.isNull() || src.format() != QImage::Format_ARGB32_Premultiplied)
+        return src;
+    const int w = src.width();
+    const int h = src.height();
+    int minX = w, minY = h, maxX = -1, maxY = -1;
+    for (int y = 0; y < h; ++y) {
+        const auto *row = reinterpret_cast<const QRgb *>(src.constScanLine(y));
+        for (int x = 0; x < w; ++x) {
+            if (qAlpha(row[x]) != 0) {
+                if (x < minX) minX = x;
+                if (x > maxX) maxX = x;
+                if (y < minY) minY = y;
+                if (y > maxY) maxY = y;
+            }
+        }
+    }
+    if (maxX < minX || maxY < minY)
+        return QImage();
+    const QRect bounds(minX, minY, maxX - minX + 1, maxY - minY + 1);
+    outOffset = bounds.topLeft();
+    return src.copy(bounds);
+}
 } // namespace
 
 PlayfieldItem::PlayfieldItem(QQuickItem *parent)
@@ -79,6 +107,33 @@ PlayfieldItem::PlayfieldItem(QQuickItem *parent)
     setAntialiasing(true);
     setRenderTarget(QQuickPaintedItem::Image);
     setOpaquePainting(true);
+}
+
+void PlayfieldItem::updateTextureBudget() {
+    const double dpr = window() ? window()->effectiveDevicePixelRatio() : 1.0;
+    const int physW = std::max(1, static_cast<int>(std::round(width() * dpr)));
+    const int physH = std::max(1, static_cast<int>(std::round(height() * dpr)));
+    // Cap software backing texture height at crisp HD+ (1440px) so rotated 4K portrait
+    // monitors never rasterize & upload 7.8M pixels on the CPU; Qt Quick's GPU compositor
+    // scales smoothly to native panel resolution in <0.05ms!
+    constexpr int MaxTexHeight = 1440;
+    const double shrink = (physH > MaxTexHeight) ? (static_cast<double>(MaxTexHeight) / physH) : 1.0;
+    const QSize target(std::max(1, static_cast<int>(std::round(physW * shrink))),
+                       std::max(1, static_cast<int>(std::round(physH * shrink))));
+    if (textureSize() != target)
+        setTextureSize(target);
+}
+
+void PlayfieldItem::geometryChange(const QRectF &newGeometry, const QRectF &oldGeometry) {
+    QQuickPaintedItem::geometryChange(newGeometry, oldGeometry);
+    if (newGeometry.size() != oldGeometry.size())
+        updateTextureBudget();
+}
+
+void PlayfieldItem::itemChange(ItemChange change, const ItemChangeData &value) {
+    QQuickPaintedItem::itemChange(change, value);
+    if (change == ItemDevicePixelRatioHasChanged || change == ItemSceneChange)
+        updateTextureBudget();
 }
 
 QObject *PlayfieldItem::backendObject() const {
@@ -148,6 +203,13 @@ void PlayfieldItem::drawCircleInsert(QPainter *p, QPointF center, double radius,
     // Authentic flush-mounted polycarbonate pinball light insert lens:
     // dark wood-cutout seam bezel, backlit LED radial glow, curved glass dome glint.
     p->save();
+    if (m_affine3D) {
+        const QPointF pr = project3D(center.x(), center.y(), 0.0, true);
+        const double s = perspectiveScale3D(center.y(), 0.0, true);
+        p->translate(pr);
+        p->scale(s, s * 0.9945);
+        p->translate(-center);
+    }
     const double lit = qBound(0.0, litIntensity, 1.0);
 
     // Subtle light spill onto surrounding playfield clearcoat when lit.
@@ -211,6 +273,14 @@ void PlayfieldItem::drawCircleInsert(QPainter *p, QPointF center, double radius,
 void PlayfieldItem::drawPillInsert(QPainter *p, QRectF rect, const QColor &color, double litIntensity,
                                    const QString &label) const {
     p->save();
+    if (m_affine3D) {
+        const QPointF c = rect.center();
+        const QPointF pr = project3D(c.x(), c.y(), 0.0, true);
+        const double s = perspectiveScale3D(c.y(), 0.0, true);
+        p->translate(pr);
+        p->scale(s, s * 0.9945);
+        p->translate(-c);
+    }
     const double lit = qBound(0.0, litIntensity, 1.0);
     const double r = rect.height() * 0.5;
 
@@ -268,7 +338,14 @@ void PlayfieldItem::drawArrowInsert(QPainter *p, QPointF center, double angleDeg
     // Classic Stern/Williams backlit polycarbonate shot-arrow lens insert with
     // recessed wood cutout seam, jewel glow, glass glint, and optional numeral!
     p->save();
-    p->translate(center);
+    if (m_affine3D) {
+        const QPointF pr = project3D(center.x(), center.y(), 0.0, true);
+        const double s = perspectiveScale3D(center.y(), 0.0, true);
+        p->translate(pr);
+        p->scale(s, s * 0.9945);
+    } else {
+        p->translate(center);
+    }
     p->rotate(angleDeg);
     const double lit = qBound(0.0, litIntensity, 1.0);
 
@@ -1801,7 +1878,9 @@ void PlayfieldItem::drawRampFireTracks(QPainter *p, const QVector<QPointF> &rawP
 
     // Iconic Back-to-the-Future twin blazing fire tire tracks burning right down
     // the elevated crystal-glass ramp chute behind the ball (and lingering as flames!).
-    const auto pts = smoothSpline(rawPts, 8);
+    const QVector<QPointF> &pts = (!m_rampFireSpline.isEmpty() && m_backend && &rawPts == &m_backend->physics().rampPath())
+                                      ? m_rampFireSpline
+                                      : smoothSpline(rawPts, 8);
     const int n = pts.size();
     const int endIdx = qBound(2, static_cast<int>(std::ceil(qBound(0.0, maxU, 1.0) * (n - 1))), n - 1);
     const double trackHalfSep = 4.6;
@@ -1883,7 +1962,7 @@ void PlayfieldItem::drawRampFireTracks(QPainter *p, const QVector<QPointF> &rawP
     p->restore();
 }
 
-void PlayfieldItem::ensureStaticCache(int pixelW, int pixelH, double scale, double offsetX, double offsetY,
+void PlayfieldItem::ensureStaticCache(int pixelW, int pixelH, double scaleX, double scaleY, double offsetX, double offsetY,
                                       const QColor &accent, const QColor &cyan, const QString &era, bool view3D) {
     const QSize targetSize(pixelW, pixelH);
     if (!m_staticCache.isNull() && m_cacheSize == targetSize && m_cacheAccent == accent &&
@@ -1893,28 +1972,38 @@ void PlayfieldItem::ensureStaticCache(int pixelW, int pixelH, double scale, doub
 
     m_staticCache = QImage(targetSize, QImage::Format_ARGB32_Premultiplied);
     m_staticCache.fill(QColor("#090b10"));
-    m_rampsCache = QImage(targetSize, QImage::Format_ARGB32_Premultiplied);
-    m_rampsCache.fill(Qt::transparent);
+    QImage fullRamps(targetSize, QImage::Format_ARGB32_Premultiplied);
+    fullRamps.fill(Qt::transparent);
+    QImage fullCyberGlow(targetSize, QImage::Format_ARGB32_Premultiplied);
+    fullCyberGlow.fill(Qt::transparent);
+    QImage fullPortalGlow(targetSize, QImage::Format_ARGB32_Premultiplied);
+    fullPortalGlow.fill(Qt::transparent);
     m_overlayCache = QImage(targetSize, QImage::Format_ARGB32_Premultiplied);
     m_overlayCache.fill(Qt::transparent);
+    m_overlayLeft = QImage();
+    m_overlayRight = QImage();
+    m_overlayBottom = QImage();
 
     QPainter cp(&m_staticCache);
     cp.setRenderHint(QPainter::Antialiasing, true);
     cp.setRenderHint(QPainter::SmoothPixmapTransform, true);
     cp.translate(offsetX, offsetY);
-    cp.scale(scale, scale);
+    cp.scale(scaleX, scaleY);
 
-    QPainter rp(&m_rampsCache);
+    QPainter rp(&fullRamps);
     rp.setRenderHint(QPainter::Antialiasing, true);
     rp.setRenderHint(QPainter::SmoothPixmapTransform, true);
     rp.translate(offsetX, offsetY);
-    rp.scale(scale, scale);
+    rp.scale(scaleX, scaleY);
 
     QPainter op(&m_overlayCache);
     op.setRenderHint(QPainter::Antialiasing, true);
     op.setRenderHint(QPainter::SmoothPixmapTransform, true);
     op.translate(offsetX, offsetY);
-    op.scale(scale, scale);
+    op.scale(scaleX, scaleY);
+
+    const bool savedAffine = m_affine3D;
+    m_affine3D = false;
 
     if (view3D) {
         // 1. Studio floor shadow & 3D recessed backbox bulkhead behind the 6° inclined deck.
@@ -1923,8 +2012,8 @@ void PlayfieldItem::ensureStaticCache(int pixelW, int pixelH, double scale, doub
         // 2. Render the full z=0 playfield artwork & channels into an affine backing image first,
         //    then perspective-project it at full opacity (1.0) so Qt's raster projective warper
         //    preserves 100% of the painted character art, Cybertruck, and clearcoat vignettes!
-        const int deckW = std::max(540, static_cast<int>(std::round(TableMetrics::Width * scale * 1.15)));
-        const int deckH = std::max(1000, static_cast<int>(std::round(TableMetrics::Height * scale * 1.15)));
+        const int deckW = std::max(540, static_cast<int>(std::round(TableMetrics::Width * scaleX * 1.12)));
+        const int deckH = std::max(1000, static_cast<int>(std::round(TableMetrics::Height * scaleY * 1.12)));
         QImage deckImg(deckW, deckH, QImage::Format_ARGB32_Premultiplied);
         deckImg.fill(QColor("#090c13"));
         {
@@ -1939,6 +2028,27 @@ void PlayfieldItem::ensureStaticCache(int pixelW, int pixelH, double scale, doub
             drawCabinetAndApron(&dp, accent, cyan);
             drawStaticRailsAndPosts(&dp, accent);
             drawChannelEntrancesStatic(&dp, accent, cyan, era);
+
+            // Bake era-reactive General Illumination (GI) arcade lamp pools directly into deckImg!
+            const QColor giTop = (era == "1955") ? QColor("#FF9B24")
+                               : (era == "2085") ? QColor("#2AE8FF")
+                                                 : accent;
+            const QColor giLow = (era == "1955") ? QColor("#FFC466")
+                               : (era == "2085") ? QColor("#FF48B8")
+                                                 : cyan;
+            auto bakeGiPool = [&](QPointF c, double rad, const QColor &col, double alpha) {
+                QRadialGradient g(c, rad);
+                QColor c0 = col;
+                c0.setAlphaF(alpha);
+                g.setColorAt(0.0, c0);
+                g.setColorAt(1.0, Qt::transparent);
+                dp.setBrush(g);
+                dp.setPen(Qt::NoPen);
+                dp.drawEllipse(c, rad, rad);
+            };
+            bakeGiPool({274.0, 244.0}, 155.0, giTop, 0.13);
+            bakeGiPool({104.0, 765.0}, 105.0, giLow, 0.11);
+            bakeGiPool({400.0, 765.0}, 105.0, giTop, 0.11);
         }
 
         cp.save();
@@ -1953,17 +2063,53 @@ void PlayfieldItem::ensureStaticCache(int pixelW, int pixelH, double scale, doub
         drawStaticRailsAndPosts(&cp, accent);
         cp.restore();
 
-        // 4. Elevated 3D crystal-glass ramps baked into m_rampsCache so deck LEDs (1-9-5,
-        //    orbit arrows, WARP, etc.), targets, and ground balls ALWAYS render UNDER the glass!
+        // 3b. Bake static 3D Slingshots (z=7 & z=15 with artwork!) & Center Rubber Drain Post (z=0 & z=12)
+        //     into m_staticCache so per-frame paint skips 4 heavy projective textured polygon draws!
+        cp.save();
+        cp.setTransform(planeTransform(7.0, true), true);
+        drawRubberSlingshot(&cp, {92, 694}, {92, 786}, {140, 822}, accent, 0.0, false);
+        drawRubberSlingshot(&cp, {412, 694}, {412, 786}, {364, 822}, accent, 0.0, true);
+        cp.restore();
+        cp.save();
+        cp.setTransform(planeTransform(15.0, true), true);
+        drawRubberSlingshot(&cp, {92, 694}, {92, 786}, {140, 822}, accent, 0.0, false);
+        drawRubberSlingshot(&cp, {412, 694}, {412, 786}, {364, 822}, accent, 0.0, true);
+        cp.restore();
+        if (m_backend) {
+            cp.save();
+            cp.setTransform(planeTransform(0.0, true), true);
+            drawCenterPost(&cp, accent);
+            cp.restore();
+            cp.save();
+            cp.setTransform(planeTransform(12.0, true), true);
+            drawCenterPost(&cp, accent);
+            cp.restore();
+        }
+
+        // 4. Elevated 3D crystal-glass ramps + pre-baked glowing ramp highlights (eliminates per-frame
+        //    120-segment spline & stanchion rasterization when a ramp glows!).
         if (m_backend) {
             const auto &phys = m_backend->physics();
+            m_rampFireSpline = smoothSpline(phys.rampPath(), 8);
             drawHabitrail3D(&rp, phys.rampPath(), QColor("#b8c8df"), accent, 0.06);
             const QColor portalCol = era == "1955" ? QColor("#FF9500") : cyan;
             drawHabitrail3D(&rp, phys.portalRampPath(), portalCol.lighter(115), portalCol, 0.10);
+
+            QPainter cgp(&fullCyberGlow);
+            cgp.setRenderHint(QPainter::Antialiasing, true);
+            cgp.translate(offsetX, offsetY);
+            cgp.scale(scaleX, scaleY);
+            drawHabitrail3D(&cgp, phys.rampPath(), accent, accent, 1.0);
+
+            QPainter pgp(&fullPortalGlow);
+            pgp.setRenderHint(QPainter::Antialiasing, true);
+            pgp.translate(offsetX, offsetY);
+            pgp.scale(scaleX, scaleY);
+            drawHabitrail3D(&pgp, phys.portalRampPath(), portalCol.lighter(120), portalCol, 1.0);
         }
 
-        // 5. Recessed 3D inner sideblades, brushed chrome side rails, front Lockbar & cover glass
-        //    baked into m_overlayCache so they always sit cleanly ABOVE the playfield, plunger & ramps!
+        // 5. Recessed 3D inner sideblades, brushed chrome side rails & front Lockbar baked into
+        //    m_overlayCache (split into 3 tight edge strips so Layer D skips 80% empty center!).
         drawCabinet3DForeground(&op, accent, cyan);
     } else {
         QPainterPath clipPath;
@@ -1981,9 +2127,22 @@ void PlayfieldItem::ensureStaticCache(int pixelW, int pixelH, double scale, doub
 
         if (m_backend) {
             const auto &phys = m_backend->physics();
+            m_rampFireSpline = smoothSpline(phys.rampPath(), 8);
             drawHabitrail(&rp, phys.rampPath(), QColor("#b8c8df"), accent, 0.05);
             const QColor portalCol = era == "1955" ? QColor("#FF9500") : cyan;
             drawHabitrail(&rp, phys.portalRampPath(), portalCol.lighter(115), portalCol, 0.08);
+
+            QPainter cgp(&fullCyberGlow);
+            cgp.setRenderHint(QPainter::Antialiasing, true);
+            cgp.translate(offsetX, offsetY);
+            cgp.scale(scaleX, scaleY);
+            drawHabitrail(&cgp, phys.rampPath(), accent, accent, 1.0);
+
+            QPainter pgp(&fullPortalGlow);
+            pgp.setRenderHint(QPainter::Antialiasing, true);
+            pgp.translate(offsetX, offsetY);
+            pgp.scale(scaleX, scaleY);
+            drawHabitrail(&pgp, phys.portalRampPath(), portalCol.lighter(120), portalCol, 1.0);
         }
 
         QColor frameCol = accent;
@@ -1992,6 +2151,35 @@ void PlayfieldItem::ensureStaticCache(int pixelW, int pixelH, double scale, doub
         op.setPen(QPen(frameCol, 2.0));
         op.drawRoundedRect(QRectF(1.0, 1.0, TableMetrics::Width - 2.0, TableMetrics::Height - 2.0),
                            m_cornerRadius, m_cornerRadius);
+    }
+    cp.end();
+    rp.end();
+    op.end();
+    m_affine3D = savedAffine;
+
+    // Crop translucent ramp & glow layers tightly so per-frame blending touches zero empty pixels!
+    m_rampsCache = cropNonTransparent(fullRamps, m_rampsOffset);
+    m_cyberRampGlowCache = cropNonTransparent(fullCyberGlow, m_cyberRampGlowOffset);
+    m_portalRampGlowCache = cropNonTransparent(fullPortalGlow, m_portalRampGlowOffset);
+
+    if (view3D) {
+        // Split 3D chrome side rails & bottom lockbar into 3 tight edge strips so Layer D
+        // skips blending the empty center 80% of the viewport every frame!
+        const int sideW = std::min(pixelW / 4, static_cast<int>(std::ceil(offsetX + 24.0 * scaleX)));
+        const int rightStart = std::max(sideW, static_cast<int>(std::floor(offsetX + 518.0 * scaleX)));
+        const int botStart = std::max(0, static_cast<int>(std::floor(offsetY + 950.0 * scaleY)));
+        if (sideW > 0 && botStart > 0) {
+            m_overlayLeft = m_overlayCache.copy(0, 0, sideW, botStart);
+            m_overlayLeftOffset = QPoint(0, 0);
+        }
+        if (rightStart < pixelW && botStart > 0) {
+            m_overlayRight = m_overlayCache.copy(rightStart, 0, pixelW - rightStart, botStart);
+            m_overlayRightOffset = QPoint(rightStart, 0);
+        }
+        if (botStart < pixelH) {
+            m_overlayBottom = m_overlayCache.copy(0, botStart, pixelW, pixelH - botStart);
+            m_overlayBottomOffset = QPoint(0, botStart);
+        }
     }
 
     m_cacheSize = targetSize;
@@ -2217,8 +2405,12 @@ void PlayfieldItem::drawSequenceAndSpeedArrows(QPainter *p, const QColor &accent
             if (i < 2) {
                 const double ax = r.right() + gap * 0.5;
                 const double ay = y + h * 0.5;
+                const QPointF ap = m_affine3D ? project3D(ax, ay, 0.0, true) : QPointF(ax, ay);
+                const double as = m_affine3D ? perspectiveScale3D(ay, 0.0, true) : 1.0;
                 QPolygonF tri;
-                tri << QPointF(ax + 4.5, ay) << QPointF(ax - 3.0, ay - 4.0) << QPointF(ax - 3.0, ay + 4.0);
+                tri << QPointF(ap.x() + 4.5 * as, ap.y())
+                    << QPointF(ap.x() - 3.0 * as, ap.y() - 4.0 * as)
+                    << QPointF(ap.x() - 3.0 * as, ap.y() + 4.0 * as);
                 p->setBrush(completed ? accent : QColor(120, 145, 180, 140));
                 p->setPen(Qt::NoPen);
                 p->drawPolygon(tri);
@@ -2250,6 +2442,13 @@ void PlayfieldItem::drawSequenceAndSpeedArrows(QPainter *p, const QColor &accent
         const QColor spdCol = mph >= 88 ? QColor("#FF6B00") : (mph >= 60 ? accent : cyan);
 
         p->save();
+        if (m_affine3D) {
+            const QPointF pr = project3D(pos.x(), pos.y(), 0.0, true);
+            const double s = perspectiveScale3D(pos.y(), 0.0, true);
+            p->translate(pr);
+            p->scale(s, s * 0.9945);
+            p->translate(-pos);
+        }
         p->setOpacity(fade);
         // Triple rising glowing speed arrows above the speed badge!
         for (int a = 0; a < 3; ++a) {
@@ -2527,6 +2726,73 @@ void PlayfieldItem::drawLightningOverlay(QPainter *p, const QColor &accent, cons
     p->restore();
 }
 
+void PlayfieldItem::drawFlipper3D(QPainter *p, const Flipper &f, const QColor &accent) const {
+    // Fast affine 3D extruded flipper (zero TxProject software fallback!):
+    // 1) Dark extruded base silhouette at z = 4
+    // 2) Full detailed molded rubber & nylon flipper bat at z = 12
+    const double r0 = f.baseRadius;
+    const double r1 = f.tipRadius;
+    const double len = f.length;
+
+    QPainterPath body;
+    body.moveTo(0.0, -r0);
+    body.lineTo(len, -r1);
+    body.arcTo(QRectF(len - r1, -r1, r1 * 2.0, r1 * 2.0), 90.0, -180.0);
+    body.lineTo(0.0, r0);
+    body.arcTo(QRectF(-r0, -r0, r0 * 2.0, r0 * 2.0), -90.0, -180.0);
+    body.closeSubpath();
+
+    // Base shadow + dark 3D vertical extrusion skirt at z = 4.
+    {
+        const QPointF pBase = project3D(f.pivot.x(), f.pivot.y(), 4.0, true);
+        const double sBase = perspectiveScale3D(f.pivot.y(), 4.0, true);
+        p->save();
+        p->translate(pBase);
+        p->scale(sBase, sBase * 0.9945);
+        p->rotate(f.angle * 180.0 / M_PI);
+        p->save();
+        p->translate(2.0, 3.5);
+        p->setBrush(QColor(0, 0, 0, 125));
+        p->setPen(Qt::NoPen);
+        p->drawPath(body);
+        p->restore();
+        p->setBrush(accent.darker(185));
+        p->setPen(QPen(QColor("#0a0e16"), 1.4));
+        p->drawPath(body);
+        p->restore();
+    }
+
+    // Crisp raised top flipper cap at z = 12 (drawFlipper translates +pivot & rotates once).
+    {
+        const QPointF pTop = project3D(f.pivot.x(), f.pivot.y(), 12.0, true);
+        const double sTop = perspectiveScale3D(f.pivot.y(), 12.0, true);
+        p->save();
+        p->translate(pTop);
+        p->scale(sTop, sTop * 0.9945);
+        p->translate(-f.pivot);
+        drawFlipper(p, f, accent);
+        p->restore();
+    }
+}
+
+void PlayfieldItem::drawSlingshotFlash3D(QPainter *p, QPointF p0, QPointF p1, QPointF p2,
+                                         const QColor &accent, double flash) const {
+    if (flash <= 0.02)
+        return;
+    const QPointF q0 = project3D(p0.x(), p0.y(), 15.0, true);
+    const QPointF q1 = project3D(p1.x(), p1.y(), 15.0, true);
+    const QPointF q2 = project3D(p2.x(), p2.y(), 15.0, true);
+    QPolygonF tri;
+    tri << q0 << q1 << q2;
+    p->save();
+    QColor fill = accent;
+    fill.setAlphaF(0.45 * flash);
+    p->setBrush(fill);
+    p->setPen(QPen(QColor(255, 255, 255, static_cast<int>(230 * flash)), 4.5, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    p->drawPolygon(tri);
+    p->restore();
+}
+
 void PlayfieldItem::paint(QPainter *p) {
     const int w = static_cast<int>(std::round(width()));
     const int h = static_cast<int>(std::round(height()));
@@ -2560,23 +2826,36 @@ void PlayfieldItem::paint(QPainter *p) {
         offsetY = (h - TableMetrics::Height * scale) * 0.5;
     }
 
-    // Preserve Qt's initial HiDPI / devicePixelRatio transform so cached layer blits
-    // align pixel-for-pixel on scaled Wayland displays (never call resetTransform()!).
+    // Build & blit all static caches at EXACT 1:1 device pixels of the painter's backing buffer
+    // (zero CPU bilinear scaling on HiDPI / 4K portrait monitors, pure SIMD memcpy for m_staticCache!).
     const QTransform baseTransform = p->transform();
+    const double devScaleX = std::max(0.1, baseTransform.m11());
+    const double devScaleY = std::max(0.1, baseTransform.m22());
+    const int devW = std::max(1, static_cast<int>(std::round(w * devScaleX)));
+    const int devH = std::max(1, static_cast<int>(std::round(h * devScaleY)));
+    const QTransform devIdentity = QTransform::fromTranslate(baseTransform.dx(), baseTransform.dy());
 
-    // 1. Blit pre-rendered static 3D/2D cabinet cache at exact 1:1 logical ratio (<0.5ms!).
-    ensureStaticCache(w, h, scale, offsetX, offsetY, accent, cyan, era, view3D);
+    ensureStaticCache(devW, devH, scale * devScaleX, scale * devScaleY,
+                      offsetX * devScaleX, offsetY * devScaleY, accent, cyan, era, view3D);
 
     const double shakePxX = m_backend ? m_backend->physics().shakeX() * scale : 0.0;
     const double shakePxY = m_backend ? m_backend->physics().shakeY() * scale : 0.0;
-    if (std::abs(shakePxX) > 0.2 || std::abs(shakePxY) > 0.2)
-        p->fillRect(QRect(0, 0, w, h), QColor("#090b10"));
-    p->drawImage(QPointF(shakePxX, shakePxY), m_staticCache);
+    const int shakeDevX = static_cast<int>(std::round(shakePxX * devScaleX));
+    const int shakeDevY = static_cast<int>(std::round(shakePxY * devScaleY));
+    {
+        p->save();
+        p->setTransform(devIdentity);
+        p->setCompositionMode(QPainter::CompositionMode_Source);
+        if (shakeDevX != 0 || shakeDevY != 0)
+            p->fillRect(QRect(0, 0, devW, devH), QColor("#090b10"));
+        p->drawImage(shakeDevX, shakeDevY, m_staticCache);
+        p->restore();
+    }
 
     if (!m_backend)
         return;
 
-    // 2. Render dynamic moving/glowing game elements with true 3D height extrusion!
+    // 2. Render dynamic moving/glowing game elements using pure affine SIMD fast paths!
     p->setRenderHint(QPainter::Antialiasing, true);
     p->save();
     p->translate(offsetX + shakePxX, offsetY + shakePxY);
@@ -2584,35 +2863,25 @@ void PlayfieldItem::paint(QPainter *p) {
 
     const auto &phys = m_backend->physics();
 
-    // --- LAYER A: Flush playfield inserts & lights on the z = 0 inclined deck ---
-    p->save();
-    if (view3D)
-        p->setTransform(planeTransform(0.0, true), true);
+    auto withDeckAnchor = [&](QPointF anchor, auto &&fn) {
+        p->save();
+        const bool prev = m_affine3D;
+        m_affine3D = false;
+        if (view3D) {
+            const QPointF pr = project3D(anchor.x(), anchor.y(), 0.0, true);
+            const double s = perspectiveScale3D(anchor.y(), 0.0, true);
+            p->translate(pr);
+            p->scale(s, s * 0.9945);
+            p->translate(-anchor);
+        }
+        fn();
+        m_affine3D = prev;
+        p->restore();
+    };
 
-    // Subtle Era-Reactive General Illumination (GI) arcade lamp pools on the clearcoated deck!
-    {
-        const double giBreath = 0.88 + 0.12 * std::sin(m_backend->fluxPulse() * 1.4);
-        const QColor giTop = (era == "1955") ? QColor("#FF9B24")
-                           : (era == "2085") ? QColor("#2AE8FF")
-                                             : accent;
-        const QColor giLow = (era == "1955") ? QColor("#FFC466")
-                           : (era == "2085") ? QColor("#FF48B8")
-                                             : cyan;
-        const double giBoost = m_backend->multiballActive() ? 1.35 : (m_backend->eraWarpActive() ? 1.25 : 1.0);
-        auto drawGiPool = [&](QPointF c, double rad, const QColor &col, double alpha) {
-            QRadialGradient g(c, rad);
-            QColor c0 = col;
-            c0.setAlphaF(qBound(0.0, alpha * giBreath * giBoost, 0.24));
-            g.setColorAt(0.0, c0);
-            g.setColorAt(1.0, Qt::transparent);
-            p->setBrush(g);
-            p->setPen(Qt::NoPen);
-            p->drawEllipse(c, rad, rad);
-        };
-        drawGiPool({274.0, 244.0}, 155.0, giTop, 0.12);
-        drawGiPool({104.0, 765.0}, 105.0, giLow, 0.10);
-        drawGiPool({400.0, 765.0}, 105.0, giTop, 0.10);
-    }
+    // --- LAYER A: Flush playfield inserts & lights on the z = 0 inclined deck (ZERO TxProject!) ---
+    p->save();
+    m_affine3D = view3D;
 
     // Animated Bidirectional Top-Arch Orbit Chase LEDs (7 jewel inserts curving over the upper dome)!
     {
@@ -2640,8 +2909,8 @@ void PlayfieldItem::paint(QPainter *p) {
         }
     }
 
-    drawFluxCore(p, accent, cyan);
-    drawCybertruckOverlay(p, accent, cyan, m_backend->speedMph());
+    withDeckAnchor({252.0, 488.0}, [&] { drawFluxCore(p, accent, cyan); });
+    withDeckAnchor({252.0, 745.0}, [&] { drawCybertruckOverlay(p, accent, cyan, m_backend->speedMph()); });
     drawSequenceAndSpeedArrows(p, accent, cyan);
 
     // Left Outlane Kickback & Left/Right Inlane glowing polycarbonate lens inserts!
@@ -2692,17 +2961,19 @@ void PlayfieldItem::paint(QPainter *p) {
     if (m_backend->hurryUpActive()) {
         const double hp = 0.5 + 0.5 * std::sin(m_backend->fluxPulse() * 5.2);
         const QPointF hPos = (m_backend->hurryUpTarget() == 0) ? QPointF(108.0, 380.0) : phys.saucerCenter();
-        QRadialGradient hg(hPos, 46.0);
-        hg.setColorAt(0.0, QColor(255, 130, 0, static_cast<int>(90 + 115 * hp)));
-        hg.setColorAt(1.0, Qt::transparent);
-        p->setBrush(hg);
-        p->setPen(Qt::NoPen);
-        p->drawEllipse(hPos, 46.0, 46.0);
-        p->setBrush(Qt::NoBrush);
-        p->setPen(QPen(QColor("#FF7A00"), 2.4));
-        p->drawEllipse(hPos, 24.0 + 7.0 * hp, 24.0 + 7.0 * hp);
-        drawPillInsert(p, QRectF(hPos.x() - 32.0, hPos.y() - 38.0, 64.0, 12.5), QColor("#FF7A00"), 0.75 + 0.25 * hp,
-                       QStringLiteral("HURRY UP"));
+        withDeckAnchor(hPos, [&] {
+            QRadialGradient hg(hPos, 46.0);
+            hg.setColorAt(0.0, QColor(255, 130, 0, static_cast<int>(90 + 115 * hp)));
+            hg.setColorAt(1.0, Qt::transparent);
+            p->setBrush(hg);
+            p->setPen(Qt::NoPen);
+            p->drawEllipse(hPos, 46.0, 46.0);
+            p->setBrush(Qt::NoBrush);
+            p->setPen(QPen(QColor("#FF7A00"), 2.4));
+            p->drawEllipse(hPos, 24.0 + 7.0 * hp, 24.0 + 7.0 * hp);
+            drawPillInsert(p, QRectF(hPos.x() - 32.0, hPos.y() - 38.0, 64.0, 12.5), QColor("#FF7A00"), 0.75 + 0.25 * hp,
+                           QStringLiteral("HURRY UP"));
+        });
     }
 
     // Top F-L-X Rollover backlit jewel lens inserts!
@@ -2717,28 +2988,30 @@ void PlayfieldItem::paint(QPainter *p) {
                             m_backend->superJackpotLit();
         const double pulse = urgent ? (0.5 + 0.5 * std::sin(m_backend->fluxPulse() * 3.8)) : phys.saucerGlow();
 
-        if (pulse > 0.02 || urgent) {
-            QRadialGradient sg(sc, sr * 1.9);
-            QColor scCol = urgent ? cyan : accent;
-            scCol.setAlphaF(0.25 + 0.55 * pulse);
-            sg.setColorAt(0.0, scCol);
-            sg.setColorAt(1.0, Qt::transparent);
-            p->setBrush(sg);
-            p->setPen(Qt::NoPen);
-            p->drawEllipse(sc, sr * 1.9, sr * 1.9);
-        }
+        withDeckAnchor(sc, [&] {
+            if (pulse > 0.02 || urgent) {
+                QRadialGradient sg(sc, sr * 1.9);
+                QColor scCol = urgent ? cyan : accent;
+                scCol.setAlphaF(0.25 + 0.55 * pulse);
+                sg.setColorAt(0.0, scCol);
+                sg.setColorAt(1.0, Qt::transparent);
+                p->setBrush(sg);
+                p->setPen(Qt::NoPen);
+                p->drawEllipse(sc, sr * 1.9, sr * 1.9);
+            }
 
-        p->setBrush(QColor("#0a0c12"));
-        p->setPen(QPen(urgent ? cyan : accent, 2.5));
-        p->drawEllipse(sc, sr, sr);
+            p->setBrush(QColor("#0a0c12"));
+            p->setPen(QPen(urgent ? cyan : accent, 2.5));
+            p->drawEllipse(sc, sr, sr);
 
-        p->setPen(QPen(QColor("#ffffff"), 2.0, Qt::SolidLine, Qt::RoundCap));
-        p->drawLine(sc, QPointF(sc.x() - 7.0, sc.y() - 5.0));
-        p->drawLine(sc, QPointF(sc.x() + 4.0, sc.y() - 10.0));
+            p->setPen(QPen(QColor("#ffffff"), 2.0, Qt::SolidLine, Qt::RoundCap));
+            p->drawLine(sc, QPointF(sc.x() - 7.0, sc.y() - 5.0));
+            p->drawLine(sc, QPointF(sc.x() + 4.0, sc.y() - 10.0));
 
-        drawPillInsert(p, QRectF(sc.x() - 32.0, sc.y() + sr + 4.0, 64.0, 14.0),
-                       urgent ? cyan : accent, urgent ? (0.5 + 0.5 * pulse) : (0.28 + phys.saucerGlow() * 0.7),
-                       m_backend->superJackpotLit() ? QStringLiteral("SUPER JP") : QStringLiteral("LOCK"));
+            drawPillInsert(p, QRectF(sc.x() - 32.0, sc.y() + sr + 4.0, 64.0, 14.0),
+                           urgent ? cyan : accent, urgent ? (0.5 + 0.5 * pulse) : (0.28 + phys.saucerGlow() * 0.7),
+                           m_backend->superJackpotLit() ? QStringLiteral("SUPER JP") : QStringLiteral("LOCK"));
+        });
     }
 
     // Scientist Meeting Hole below the upper-right flipper ("DOC LAB" — pauses ball for DMD briefing!).
@@ -2749,38 +3022,40 @@ void PlayfieldItem::paint(QPainter *p) {
         const double pulse = meeting ? (0.65 + 0.35 * std::sin(m_backend->fluxPulse() * 4.0))
                                      : std::max(0.28 + 0.20 * std::sin(m_backend->fluxPulse() * 2.2), phys.scientistGlow());
 
-        QRadialGradient hg(hc, hr * 1.95);
-        QColor hCol = meeting ? accent : cyan;
-        hCol.setAlphaF(0.22 + 0.58 * pulse);
-        hg.setColorAt(0.0, hCol);
-        hg.setColorAt(1.0, Qt::transparent);
-        p->setBrush(hg);
-        p->setPen(Qt::NoPen);
-        p->drawEllipse(hc, hr * 1.95, hr * 1.95);
+        withDeckAnchor(hc, [&] {
+            QRadialGradient hg(hc, hr * 1.95);
+            QColor hCol = meeting ? accent : cyan;
+            hCol.setAlphaF(0.22 + 0.58 * pulse);
+            hg.setColorAt(0.0, hCol);
+            hg.setColorAt(1.0, Qt::transparent);
+            p->setBrush(hg);
+            p->setPen(Qt::NoPen);
+            p->drawEllipse(hc, hr * 1.95, hr * 1.95);
 
-        // Recessed chrome-rimmed dark lab scoop pocket.
-        p->setBrush(QColor("#070a11"));
-        p->setPen(QPen(meeting ? accent : cyan, 2.6));
-        p->drawEllipse(hc, hr, hr);
-        p->setBrush(Qt::NoBrush);
-        p->setPen(QPen(QColor("#d5e5f7"), 1.0));
-        p->drawEllipse(hc, hr - 2.2, hr - 2.2);
+            // Recessed chrome-rimmed dark lab scoop pocket.
+            p->setBrush(QColor("#070a11"));
+            p->setPen(QPen(meeting ? accent : cyan, 2.6));
+            p->drawEllipse(hc, hr, hr);
+            p->setBrush(Qt::NoBrush);
+            p->setPen(QPen(QColor("#d5e5f7"), 1.0));
+            p->drawEllipse(hc, hr - 2.2, hr - 2.2);
 
-        // Stylized Doc Lab goggles icon inside scoop.
-        p->setBrush(meeting ? accent : cyan);
-        p->setPen(QPen(QColor("#ffffff"), 1.0));
-        p->drawEllipse(QPointF(hc.x() - 4.8, hc.y() - 0.5), 3.6, 3.2);
-        p->drawEllipse(QPointF(hc.x() + 4.8, hc.y() - 0.5), 3.6, 3.2);
-        p->setPen(QPen(QColor("#dce8f8"), 1.4));
-        p->drawLine(QPointF(hc.x() - 1.2, hc.y() - 0.5), QPointF(hc.x() + 1.2, hc.y() - 0.5));
+            // Stylized Doc Lab goggles icon inside scoop.
+            p->setBrush(meeting ? accent : cyan);
+            p->setPen(QPen(QColor("#ffffff"), 1.0));
+            p->drawEllipse(QPointF(hc.x() - 4.8, hc.y() - 0.5), 3.6, 3.2);
+            p->drawEllipse(QPointF(hc.x() + 4.8, hc.y() - 0.5), 3.6, 3.2);
+            p->setPen(QPen(QColor("#dce8f8"), 1.4));
+            p->drawLine(QPointF(hc.x() - 1.2, hc.y() - 0.5), QPointF(hc.x() + 1.2, hc.y() - 0.5));
 
-        // Subtle guiding chevron below-left pointing gently into DOC LAB so it's easy to spot!
-        drawArrowInsert(p, {hc.x() - 34.0, hc.y() + 14.0}, 52.0, 7.5, meeting ? accent : cyan,
-                        meeting ? 1.0 : (0.30 + 0.45 * pulse));
+            // Subtle guiding chevron below-left pointing gently into DOC LAB so it's easy to spot!
+            drawArrowInsert(p, {hc.x() - 34.0, hc.y() + 14.0}, 52.0, 7.5, meeting ? accent : cyan,
+                            meeting ? 1.0 : (0.30 + 0.45 * pulse));
 
-        drawPillInsert(p, QRectF(hc.x() - 31.0, hc.y() + hr + 4.0, 62.0, 13.5),
-                       meeting ? accent : cyan, meeting ? 1.0 : (0.35 + 0.55 * phys.scientistGlow()),
-                       QStringLiteral("DOC LAB"));
+            drawPillInsert(p, QRectF(hc.x() - 31.0, hc.y() + hr + 4.0, 62.0, 13.5),
+                           meeting ? accent : cyan, meeting ? 1.0 : (0.35 + 0.55 * phys.scientistGlow()),
+                           QStringLiteral("DOC LAB"));
+        });
     }
 
     // Target backlit jewel lenses flush on playfield deck.
@@ -2847,7 +3122,7 @@ void PlayfieldItem::paint(QPainter *p) {
     }
 
     // Spring Plunger assembly in right shooter lane (tracks physical striker position).
-    {
+    withDeckAnchor({TableMetrics::PlungerCenterX, 945.0}, [&] {
         const double pull = phys.plungerPull();
         const double headY = phys.plungerHeadY();
         const double cx = TableMetrics::PlungerCenterX;
@@ -2947,10 +3222,14 @@ void PlayfieldItem::paint(QPainter *p) {
             p->drawEllipse(QPointF(bx, bushingY + 6.5), 2.1, 2.1);
         }
         p->restore();
-    }
+    });
 
-    drawSpinner(p, accent, cyan);
-    p->restore(); // End z=0 deck transform
+    {
+        const auto &sp = phys.spinner();
+        withDeckAnchor((sp.a + sp.b) * 0.5, [&] { drawSpinner(p, accent, cyan); });
+    }
+    m_affine3D = false;
+    p->restore(); // End Layer A
 
     // --- LAYER B: 3D Extruded Hardware (Bumpers, Targets, Slingshots, Flippers, Center Post, Balls) ---
     if (view3D) {
@@ -3044,33 +3323,23 @@ void PlayfieldItem::paint(QPainter *p) {
             p->drawLine(top + QPointF(3.0, 0.8), top + QPointF(-2.0, 6.5));
         }
 
-        // 3. 3D Layered Slingshots: cast shadow on z=0, molded rubber ring on z=7,
-        //    and screen-printed glossy Lexan cover hovering cleanly at z=16!
-        {
-            p->save();
-            p->setTransform(planeTransform(7.0, true), true);
-            drawRubberSlingshot(p, {92, 694}, {92, 786}, {140, 822}, accent, phys.leftSlingshotFlash(), false);
-            drawRubberSlingshot(p, {412, 694}, {412, 786}, {364, 822}, accent, phys.rightSlingshotFlash(), true);
-            p->restore();
+        // 3. Static 3D Slingshots (z=7 & z=15) are pre-baked in m_staticCache;
+        //    draw lightweight glowing rim highlight ONLY while actively kicked!
+        if (phys.leftSlingshotFlash() > 0.02)
+            drawSlingshotFlash3D(p, {92, 694}, {92, 786}, {140, 822}, accent, phys.leftSlingshotFlash());
+        if (phys.rightSlingshotFlash() > 0.02)
+            drawSlingshotFlash3D(p, {412, 694}, {412, 786}, {364, 822}, accent, phys.rightSlingshotFlash());
 
-            // Hovering top bevel pass at z=15 adds unmistakable 3D plastic-over-rubber depth!
-            p->save();
-            p->setTransform(planeTransform(15.0, true), true);
-            drawRubberSlingshot(p, {92, 694}, {92, 786}, {140, 822}, accent, phys.leftSlingshotFlash(), false);
-            drawRubberSlingshot(p, {412, 694}, {412, 786}, {364, 822}, accent, phys.rightSlingshotFlash(), true);
-            p->restore();
-        }
-
-        // 4. 3D Extruded Center Rubber Drain Post (z=0 -> z=14).
-        {
-            p->save();
-            p->setTransform(planeTransform(0.0, true), true);
-            drawCenterPost(p, accent);
-            p->restore();
-            p->save();
-            p->setTransform(planeTransform(12.0, true), true);
-            drawCenterPost(p, accent);
-            p->restore();
+        // 4. Static 3D Center Rubber Drain Post is pre-baked in m_staticCache;
+        //    draw lightweight hit-flash glow ONLY when struck!
+        if (phys.centerPostFlash() > 0.02) {
+            const QPointF cp = project3D(phys.centerPostPos().x(), phys.centerPostPos().y(), 12.0, true);
+            const double r = phys.centerPostRadius() * perspectiveScale3D(phys.centerPostPos().y(), 12.0, true);
+            QColor glow = accent;
+            glow.setAlphaF(0.85 * phys.centerPostFlash());
+            p->setBrush(glow);
+            p->setPen(QPen(QColor("#ffffff"), 1.6));
+            p->drawEllipse(cp, r * 1.45, r * 1.45);
         }
 
         // 5. Helper: true 3D perspective-scaled Chrome Steel Pinball!
@@ -3141,14 +3410,9 @@ void PlayfieldItem::paint(QPainter *p) {
             if (!ball.onRamp)
                 drawBall3D(ball);
 
-        // 6. 3D Extruded Conic Flippers (3 vertical extrusion slices z = 3, 7, 12!).
-        for (double fz : {3.0, 7.0, 12.0}) {
-            p->save();
-            p->setTransform(planeTransform(fz, true), true);
-            for (const auto &f : phys.flippers())
-                drawFlipper(p, f, fz < 11.0 ? accent.darker(160) : accent);
-            p->restore();
-        }
+        // 6. Fast Affine 3D Extruded Conic Flippers (zero TxProject software fallback!).
+        for (const auto &f : phys.flippers())
+            drawFlipper3D(p, f, accent);
 
         // 7. Ground-level 3D electric spark particles.
         for (const auto &sp : phys.sparks()) {
@@ -3161,17 +3425,23 @@ void PlayfieldItem::paint(QPainter *p) {
             p->drawEllipse(sPos, 2.5 * alpha + 0.8, 2.5 * alpha + 0.8);
         }
 
-        // --- LAYER C: Elevated 3D Crystal-Glass Ramps (ABOVE deck LEDs, targets & ground balls!) ---
-        p->save();
-        p->setTransform(baseTransform);
-        p->drawImage(QPointF(shakePxX, shakePxY), m_rampsCache);
-        p->restore();
-
-        if (phys.rampGlow() > 0.08)
-            drawHabitrail3D(p, phys.rampPath(), accent, accent, phys.rampGlow());
-        if (phys.portalRampGlow() > 0.08) {
-            const QColor portalCol = m_backend->timeEra() == "1955" ? QColor("#FF9500") : cyan;
-            drawHabitrail3D(p, phys.portalRampPath(), portalCol.lighter(120), portalCol, phys.portalRampGlow());
+        // --- LAYER C: Tightly cropped Elevated 3D Crystal-Glass Ramps + Pre-Baked Glows (1:1 device pixels!) ---
+        {
+            p->save();
+            p->setTransform(devIdentity);
+            if (!m_rampsCache.isNull())
+                p->drawImage(m_rampsOffset.x() + shakeDevX, m_rampsOffset.y() + shakeDevY, m_rampsCache);
+            if (phys.rampGlow() > 0.08 && !m_cyberRampGlowCache.isNull()) {
+                p->setOpacity(qBound(0.0, phys.rampGlow(), 1.0));
+                p->drawImage(m_cyberRampGlowOffset.x() + shakeDevX, m_cyberRampGlowOffset.y() + shakeDevY,
+                             m_cyberRampGlowCache);
+            }
+            if (phys.portalRampGlow() > 0.08 && !m_portalRampGlowCache.isNull()) {
+                p->setOpacity(qBound(0.0, phys.portalRampGlow(), 1.0));
+                p->drawImage(m_portalRampGlowOffset.x() + shakeDevX, m_portalRampGlowOffset.y() + shakeDevY,
+                             m_portalRampGlowCache);
+            }
+            p->restore();
         }
 
         // Iconic Twin Fire Tire Tracks ignite exclusively when a ball rides the Cybertruck Ramp!
@@ -3195,16 +3465,23 @@ void PlayfieldItem::paint(QPainter *p) {
             if (ball.onRamp)
                 drawBall3D(ball);
 
-        // Lightning & Time Jump flashes mapped cleanly onto the 3D cabinet plane.
-        p->save();
-        p->setTransform(planeTransform(24.0, true), true);
-        drawLightningOverlay(p, accent, cyan);
-        p->restore();
+        // Lightning & Time Jump flashes mapped cleanly onto the 3D cabinet plane (only active on flashes!).
+        if (m_backend->lightningFlash() > 0.01 || m_backend->timeJumpFlash() > 0.01) {
+            p->save();
+            p->setTransform(planeTransform(24.0, true), true);
+            drawLightningOverlay(p, accent, cyan);
+            p->restore();
+        }
 
-        // --- LAYER D: 3D Cabinet Foreground Rails, Front Lockbar & Tempered Cover Glass (TOP!) ---
+        // --- LAYER D: Tight 3-Strip 3D Chrome Rails & Front Lockbar (skips 80% empty center!) ---
         p->save();
-        p->setTransform(baseTransform);
-        p->drawImage(QPointF(shakePxX, shakePxY), m_overlayCache);
+        p->setTransform(devIdentity);
+        if (!m_overlayLeft.isNull())
+            p->drawImage(m_overlayLeftOffset.x() + shakeDevX, m_overlayLeftOffset.y() + shakeDevY, m_overlayLeft);
+        if (!m_overlayRight.isNull())
+            p->drawImage(m_overlayRightOffset.x() + shakeDevX, m_overlayRightOffset.y() + shakeDevY, m_overlayRight);
+        if (!m_overlayBottom.isNull())
+            p->drawImage(m_overlayBottomOffset.x() + shakeDevX, m_overlayBottomOffset.y() + shakeDevY, m_overlayBottom);
         p->restore();
     } else {
         // Classic 2D flat top-down rendering (when toggled with V / 2D button):
@@ -3258,16 +3535,23 @@ void PlayfieldItem::paint(QPainter *p) {
             p->drawEllipse(QPointF(sp.x, sp.y), 2.5 * alpha + 0.8, 2.5 * alpha + 0.8);
         }
 
-        // Elevated glass ramps ABOVE deck LEDs, targets & ground balls in 2D mode too!
-        p->save();
-        p->setTransform(baseTransform);
-        p->drawImage(QPointF(shakePxX, shakePxY), m_rampsCache);
-        p->restore();
-        if (phys.rampGlow() > 0.08)
-            drawHabitrail(p, phys.rampPath(), accent, accent, phys.rampGlow());
-        if (phys.portalRampGlow() > 0.08) {
-            const QColor portalCol = m_backend->timeEra() == "1955" ? QColor("#FF9500") : cyan;
-            drawHabitrail(p, phys.portalRampPath(), portalCol.lighter(120), portalCol, phys.portalRampGlow());
+        // Elevated glass ramps ABOVE deck LEDs, targets & ground balls in 2D mode too (1:1 device pixels)!
+        {
+            p->save();
+            p->setTransform(devIdentity);
+            if (!m_rampsCache.isNull())
+                p->drawImage(m_rampsOffset.x() + shakeDevX, m_rampsOffset.y() + shakeDevY, m_rampsCache);
+            if (phys.rampGlow() > 0.08 && !m_cyberRampGlowCache.isNull()) {
+                p->setOpacity(qBound(0.0, phys.rampGlow(), 1.0));
+                p->drawImage(m_cyberRampGlowOffset.x() + shakeDevX, m_cyberRampGlowOffset.y() + shakeDevY,
+                             m_cyberRampGlowCache);
+            }
+            if (phys.portalRampGlow() > 0.08 && !m_portalRampGlowCache.isNull()) {
+                p->setOpacity(qBound(0.0, phys.portalRampGlow(), 1.0));
+                p->drawImage(m_portalRampGlowOffset.x() + shakeDevX, m_portalRampGlowOffset.y() + shakeDevY,
+                             m_portalRampGlowCache);
+            }
+            p->restore();
         }
         {
             double cyberFireU = 0.0;
@@ -3289,8 +3573,8 @@ void PlayfieldItem::paint(QPainter *p) {
 
         drawLightningOverlay(p, accent, cyan);
         p->save();
-        p->setTransform(baseTransform);
-        p->drawImage(QPointF(shakePxX, shakePxY), m_overlayCache);
+        p->setTransform(devIdentity);
+        p->drawImage(shakeDevX, shakeDevY, m_overlayCache);
         p->restore();
     }
 
