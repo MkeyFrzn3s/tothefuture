@@ -164,9 +164,9 @@ void PinballPhysics::buildGeometry() {
     // wide center throat lets upward shots reach F-L-X cleanly, while shifting bumper #2
     // slightly inward opens a shootable Right Orbit lane (x=351..392) beside the WARP ramp!
     m_bumpers = {
-        {0, {274.0, 216.0}, 25.0, 640.0, 0.0},
-        {1, {212.0, 286.0}, 25.0, 640.0, 0.0},
-        {2, {326.0, 286.0}, 25.0, 640.0, 0.0},
+        {0, {270.0, 206.0}, 25.0, 640.0, 0.0},
+        {1, {214.0, 270.0}, 25.0, 640.0, 0.0},
+        {2, {326.0, 270.0}, 25.0, 640.0, 0.0},
     };
 
     // Clock Tower saucer deflector roof (covers top -158..-48 deg so balls
@@ -218,13 +218,16 @@ void PinballPhysics::buildGeometry() {
         {344.0, 112.0},
         {396.0, 174.0},
         {452.0, 266.0},
-        {468.0, 374.0},
+        {470.0, 382.0},
     };
 
-    // Upper-right flipper feed guide (channels balls cleanly onto the upper flipper
-    // with zero dead pockets behind the pivot).
-    m_walls.append({{486.0, 346.0}, {468.0, 428.0}, 0.28});
-    m_walls.append({{468.0, 428.0}, {452.0, 466.0}, 0.26});
+    // Silky-smooth zero-bounce curved Upper-Right Flipper feed chute:
+    // curves tangentially onto the exact top surface of the upper flipper hub
+    // ({446, 455}) so WARP exits & Clockwise Loops glide seamlessly onto the blade
+    // with ZERO hopping, letting the player aim all 4 distinct plays cleanly!
+    m_walls.append({{486.0, 346.0}, {483.0, 392.0}, 0.02});
+    m_walls.append({{483.0, 392.0}, {471.0, 432.0}, 0.02});
+    m_walls.append({{471.0, 432.0}, {446.0, 455.0}, 0.02});
     m_walls.append({{452.0, 476.0}, {486.0, 514.0}, 0.32});
 
     // Left 3-target Flux Drop Bank ("1", "9", "5") angled slightly inward (~10 deg)
@@ -753,9 +756,9 @@ void PinballPhysics::resolveWallCollision(PinballBall &ball, const WallSegment &
                 }
             } else if (isPlungerGateFeed) {
                 // Channel clockwise top-arch loops smoothly down the right wall
-                // straight onto the Upper-Right Flipper feed rail ({486,346} -> {452,466})!
-                ball.vx = qBound(-64.0, ball.vx, -18.0);
-                ball.vy = qBound(220.0, std::max(ball.vy, impactSpeed * 0.62), 410.0);
+                // straight onto the Upper-Right Flipper feed chute without hopping!
+                ball.vx = qBound(-42.0, ball.vx, -10.0);
+                ball.vy = qBound(190.0, std::max(ball.vy, impactSpeed * 0.45), 310.0);
             } else if (std::abs(wall.a.x() - 18.0) < 1.0 && std::abs(wall.b.x() - 18.0) < 1.0 &&
                        ball.y > 235.0 && ball.y < 335.0 && impactSpeed > 260.0 && ball.vy < -80.0) {
                 // Beveled stainless-steel Left Orbit Bank Curve: channels fast Upper-Right
@@ -774,6 +777,11 @@ void PinballPhysics::resolveWallCollision(PinballBall &ball, const WallSegment &
 
 void PinballPhysics::resolveFlipperCollision(PinballBall &ball, const Flipper &flipper, double dt,
                                              QVector<PhysicsEvent> &events) {
+    // On the Upper-Right Flipper (id == 2), shots fire across the sweeping arc of the
+    // rising blade — prevent the tip from catching up 20ms later and clobbering early aim!
+    if (flipper.id == 2 && ball.flipperShotCooldown > 0.0 && ball.lastFlipperId == flipper.id)
+        return;
+
     const QPointF tip = flipper.tip();
     const double abx = tip.x() - flipper.pivot.x();
     const double aby = tip.y() - flipper.pivot.y();
@@ -822,10 +830,17 @@ void PinballPhysics::resolveFlipperCollision(PinballBall &ball, const Flipper &f
             else if (flipper.id == 1)
                 shotDeg = -88.0 - 40.0 * t; // base: center (-88), mid: Clock Lock (-106), outer: Left Orbit (-118), tip: 1-9-5 (-128)
             else
-                shotDeg = -138.0 - 40.0 * t; // upper-right 4-play fan: Early Spinner/Lock (-142), Early-Mid Cross-Loop (-152), Mid Cyber Ramp (-161), Late G-P-U & 1-9-5 (-172)
+                shotDeg = -137.5 - 39.0 * t; // upper-right 4-play fan: Early Spinner/Clock Lock, Early-Mid Cross-Loop, Mid Cyber Ramp, Late G-P-U & 1-9-5
 
             const double shotRad = degToRad(shotDeg);
-            const double powerScale = qBound(0.42, std::abs(flipper.angularVelocity) / FlipperUpSpeed, 1.25);
+            double powerScale = qBound(0.42, std::abs(flipper.angularVelocity) / FlipperUpSpeed, 1.25);
+            if (flipper.id == 2) {
+                // Full solenoid stroke power for the Upper-Right Flipper so balls rolling
+                // smoothly on the rubber always receive crisp full-power aim (never a 42% lob!).
+                const double eosRem = std::abs(flipper.activeAngle - flipper.angle);
+                const double eosScale = (eosRem < 0.14) ? (0.48 + 0.52 * (eosRem / 0.14)) : 1.0;
+                powerScale = qBound(0.45, m_rightPower * eosScale, 1.20);
+            }
             const double leverage = 0.78 + 0.48 * t;
             const double speed = (900.0 + 470.0 * leverage) * powerScale;
 
@@ -842,6 +857,10 @@ void PinballPhysics::resolveFlipperCollision(PinballBall &ball, const Flipper &f
             const double tx = -ny;
             const double ty = nx;
             ball.omega = ((ball.vx - surfVx) * tx + (ball.vy - surfVy) * ty) / ball.radius;
+            if (flipper.id == 2) {
+                ball.lastFlipperId = flipper.id;
+                ball.flipperShotCooldown = 0.055;
+            }
 
             emitSparks(cx, cy, 8, 220.0, true);
             events.append({PhysicsEventType::FlipperHit, flipper.id, cx, cy, std::hypot(ball.vx, ball.vy)});
@@ -948,6 +967,9 @@ void PinballPhysics::resolveBallCollisions() {
 }
 
 void PinballPhysics::stepBallPhysics(PinballBall &ball, double dt, QVector<PhysicsEvent> &events) {
+    if (ball.flipperShotCooldown > 0.0)
+        ball.flipperShotCooldown = std::max(0.0, ball.flipperShotCooldown - dt);
+
     // 1. Elevated ramp animations:
     //    rampId 0 = Cybertruck Steel Ramp (left -> left inlane)
     //    rampId 1 = Time Portal Ramp (right -> Past/Future Era Warp Vortex -> upper-right flipper!)
@@ -983,13 +1005,13 @@ void PinballPhysics::stepBallPhysics(PinballBall &ball, double dt, QVector<Physi
             ball.rampProgress = 0.0;
             ball.rampNodesAwarded = 0;
             if (finishedRamp == 1) {
-                // Drop cleanly onto the upper-right flipper feed rail with enough carry
-                // to roll safely onto the bottom-left flipper if unflipped (0% SDTM!)
-                // while staying crisp and controllable for upper-flipper cross-combos!
-                ball.x = 468.0;
-                ball.y = 374.0;
-                ball.vx = -28.0;
-                ball.vy = 390.0;
+                // Glide tangentially down the zero-bounce upper-right feed chute so the ball
+                // rolls smoothly along the ENTIRE upper flipper blade (zero hop!) for true
+                // 4-play timing, while carrying safely to the bottom-left flipper if unflipped!
+                ball.x = 470.0;
+                ball.y = 382.0;
+                ball.vx = -12.0;
+                ball.vy = 165.0;
                 m_portalCooldown = 1.2;
             } else {
                 ball.x = 72.0;
@@ -1019,13 +1041,32 @@ void PinballPhysics::stepBallPhysics(PinballBall &ball, double dt, QVector<Physi
         return;
     }
 
-    // 2b. Scientist Meeting Hole hold — pauses the ball indefinitely so the player
-    //     can read Doc's mission instructions on the upper DMD until moving a flipper!
+    // 2b. Scientist Meeting Hole hold — in single-ball play, pauses until the player
+    //     chooses a Left/Right Lab perk; during multiball, holds briefly (0.75s) and
+    //     auto-releases onto the left flipper without EVER freezing other balls!
     if (ball.lockedInScientistHole) {
         ball.x += (m_scientistHoleCenter.x() - ball.x) * std::min(1.0, dt * 18.0);
         ball.y += (m_scientistHoleCenter.y() - ball.y) * std::min(1.0, dt * 18.0);
         ball.vx = 0.0;
         ball.vy = 0.0;
+        if (m_balls.size() > 1) {
+            if (ball.scientistAutoReleaseTimer <= 0.0)
+                ball.scientistAutoReleaseTimer = 0.75;
+            ball.scientistAutoReleaseTimer -= dt;
+            if (ball.scientistAutoReleaseTimer <= 0.0) {
+                ball.lockedInScientistHole = false;
+                ball.scientistAutoReleaseTimer = 0.0;
+                ball.x = m_scientistHoleCenter.x() - 12.0;
+                ball.y = m_scientistHoleCenter.y() + 8.0;
+                ball.vx = -345.0 + (randUnit() - 0.5) * 20.0;
+                ball.vy = 135.0 + (randUnit() - 0.5) * 16.0;
+                m_scientistCooldown = 2.0;
+                m_scientistGlow = 0.0;
+                emitSparks(m_scientistHoleCenter.x(), m_scientistHoleCenter.y(), 16, 260.0, true);
+                events.append({PhysicsEventType::ScientistRelease, 0,
+                               m_scientistHoleCenter.x(), m_scientistHoleCenter.y(), 370.0});
+            }
+        }
         return;
     }
 
@@ -1436,8 +1477,9 @@ void PinballPhysics::stepBallPhysics(PinballBall &ball, double dt, QVector<Physi
         }
     }
 
-    // 12. Cybertruck Steel Ramp entrance (sweet spot for the upper-right flipper cross-shot!).
-    if (ball.x > 64.0 && ball.x < 120.0 && ball.y > 344.0 && ball.y < 414.0 &&
+    // 12. Cybertruck Steel Ramp entrance (cleanly proportioned sweet spot for mid upper-flipper shots
+    //     so early shots reach Spinner/Lock & Cross-Loop and late tip shots reach G-P-U / 1-9-5!).
+    if (ball.x > 64.0 && ball.x < 120.0 && ball.y > 358.0 && ball.y < 400.0 &&
         (ball.vx < -90.0 || ball.x < 86.0)) {
         ball.onRamp = true;
         ball.rampId = 0;
@@ -1464,10 +1506,10 @@ void PinballPhysics::stepBallPhysics(PinballBall &ball, double dt, QVector<Physi
         return;
     }
 
-    // 13. Clock Tower Saucer / Lock Hole.
+    // 13. Clock Tower Saucer / Lock Hole (recessed steel hood catches crisp upper-flipper snipes!).
     if (m_saucerCooldown <= 0.0) {
         const double dist = std::hypot(ball.x - m_saucerCenter.x(), ball.y - m_saucerCenter.y());
-        if (dist < m_saucerRadius && std::hypot(ball.vx, ball.vy) < 920.0) {
+        if (dist < m_saucerRadius && std::hypot(ball.vx, ball.vy) < 1450.0) {
             ball.lockedInSaucer = true;
             ball.saucerTimer = 0.65;
             m_saucerGlow = 1.0;
@@ -1486,8 +1528,9 @@ void PinballPhysics::stepBallPhysics(PinballBall &ball, double dt, QVector<Physi
         const double dy = m_scientistHoleCenter.y() - ball.y;
         const double dist = std::hypot(dx, dy);
         const double spd = std::hypot(ball.vx, ball.vy);
-        if (dist < m_scientistHoleRadius && spd < 980.0) {
+        if (dist < m_scientistHoleRadius && spd < 1550.0) {
             ball.lockedInScientistHole = true;
+            ball.scientistAutoReleaseTimer = (m_balls.size() > 1) ? 0.75 : 0.0;
             ball.vx = 0.0;
             ball.vy = 0.0;
             m_scientistGlow = 1.0;
@@ -1496,9 +1539,9 @@ void PinballPhysics::stepBallPhysics(PinballBall &ball, double dt, QVector<Physi
             events.append({PhysicsEventType::ScientistMeeting, 0, m_scientistHoleCenter.x(), m_scientistHoleCenter.y(), 0.0});
             return;
         }
-        // Subtle recessed scoop lip gently funnels slow/medium nearby shots cleanly into Doc's Lab!
-        if (dist > 1e-4 && dist < m_scientistHoleRadius + 15.0 && spd < 500.0) {
-            const double pull = 680.0 * (1.0 - (dist - m_scientistHoleRadius) / 15.0);
+        // Subtle recessed scoop lip gently funnels nearby shots cleanly into Doc's Lab!
+        if (dist > 1e-4 && dist < m_scientistHoleRadius + 20.0 && spd < 1050.0) {
+            const double pull = 880.0 * (1.0 - (dist - m_scientistHoleRadius) / 20.0);
             ball.vx += (dx / dist) * pull * dt;
             ball.vy += (dy / dist) * pull * dt;
         }
@@ -1625,11 +1668,10 @@ QVector<PhysicsEvent> PinballPhysics::step(double dt) {
             }
         }
         stepFlippers(subDt);
-        const bool meetingPaused = isScientistMeetingActive();
-        for (auto &ball : m_balls) {
-            if (!meetingPaused || ball.lockedInScientistHole)
-                stepBallPhysics(ball, subDt, events);
-        }
+        // Always step every ball — Doc's Lab holds only the captured ball and must
+        // NEVER freeze other active balls during multiball!
+        for (auto &ball : m_balls)
+            stepBallPhysics(ball, subDt, events);
         if (m_plungerSnapping && m_plungerHeadY <= TableMetrics::PlungerRestY) {
             m_plungerSnapping = false;
             m_plungerVel = 0.0;

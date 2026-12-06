@@ -98,7 +98,7 @@ public:
     bool tilted() const { return m_tilted; }
     int tiltWarnings() const { return m_tiltWarnings; }
     bool ballInPlunger() const { return m_physics.hasBallInPlunger(); }
-    bool scientistMeetingActive() const { return m_physics.isScientistMeetingActive(); }
+    bool scientistMeetingActive() const { return m_physics.isScientistMeetingActive() && m_physics.balls().size() <= 1; }
     QString scientistBriefingTitle() const;
     QString scientistBriefingLine1() const;
     QString scientistBriefingLine2() const;
@@ -266,6 +266,8 @@ private:
     int m_cyberRampStreak = 0;
     int m_portalRampStreak = 0;
     int m_sequenceStep = 0;       // 0 = Orbit -> 1 = Cyber Ramp -> 2 = Time Portal Ramp
+    int m_sequencesCompleted = 0; // Every 2nd sequence earns Flux Overdrive 2-Ball (once per ball max)
+    bool m_miniMultiballUsedThisBall = false;
     double m_sequenceTimer = 0.0;
     int m_lastShotMph = 0;
     long long m_lastSpeedBonus = 0;

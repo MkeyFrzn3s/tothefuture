@@ -289,6 +289,7 @@ void Backend::startGame() {
     m_gpuClearCount = 0;
     m_upperShotTimer = 0.0;
     m_upperLoopStreak = 0;
+    m_miniMultiballUsedThisBall = false;
     m_hurryUpTimer = 0.0;
     m_hurryUpValue = 0;
     m_hurryUpTarget = 0;
@@ -298,6 +299,8 @@ void Backend::startGame() {
     m_cyberRampStreak = 0;
     m_portalRampStreak = 0;
     m_sequenceStep = 0;
+    m_sequencesCompleted = 0;
+    m_miniMultiballUsedThisBall = false;
     m_sequenceTimer = 0.0;
     m_lastShotMph = 0;
     m_lastSpeedBonus = 0;
@@ -373,7 +376,7 @@ bool Backend::releaseDocLab(bool rightChoice) {
 void Backend::setLeftFlipper(bool pressed) {
     if (m_gameState != "playing")
         return;
-    if (pressed && !m_leftHeld && m_physics.isScientistMeetingActive())
+    if (pressed && !m_leftHeld && scientistMeetingActive())
         releaseDocLab(false);
     if (pressed != m_leftHeld) {
         m_leftHeld = pressed;
@@ -387,7 +390,7 @@ void Backend::setLeftFlipper(bool pressed) {
 void Backend::setRightFlipper(bool pressed) {
     if (m_gameState != "playing")
         return;
-    if (pressed && !m_rightHeld && m_physics.isScientistMeetingActive())
+    if (pressed && !m_rightHeld && scientistMeetingActive())
         releaseDocLab(true);
     if (pressed != m_rightHeld) {
         m_rightHeld = pressed;
@@ -627,8 +630,9 @@ void Backend::spotDropTargetForStory() {
 }
 
 void Backend::startMiniMultiball(const QString &reason) {
-    if (m_multiballActive || m_physics.balls().size() >= 2)
+    if (m_multiballActive || m_miniMultiballUsedThisBall || m_physics.balls().size() >= 2)
         return;
+    m_miniMultiballUsedThisBall = true;
     m_multiballActive = true;
     m_ballSaveTimer = std::max(m_ballSaveTimer, 8.0);
     m_lightningFlash = 0.90;
@@ -655,6 +659,7 @@ bool Backend::advanceSequence(int channelId, int shotMph) {
         if (m_sequenceStep >= 3) {
             m_sequenceStep = 0;
             m_sequenceTimer = 0.0;
+            m_sequencesCompleted++;
             const long long seqBonus = 250000LL * m_storyLoop;
             awardPoints(seqBonus, false);
             m_playfieldMultiplier = std::min(6, m_playfieldMultiplier + 1);
@@ -663,12 +668,23 @@ bool Backend::advanceSequence(int channelId, int shotMph) {
             m_lightningFlash = 0.85;
             m_audio.playSfx(SoundEffect::ChapterComplete, 1.0f, 1.12f);
             m_gamepad.rumble(0.95f, 1.0f, 360);
-            showBanner(tr("TIME SEQUENCE COMPLETE • %1 MPH!").arg(shotMph),
-                       tr("+%1 • %2x TABLE • 2-BALL OVERDRIVE!").arg(seqBonus).arg(m_playfieldMultiplier),
-                       3.0);
-            triggerDmdClip("sequence", tr("SEQUENCE LOCKED!"),
-                           tr("+%1 • 2-BALL OVERDRIVE!").arg(seqBonus), 3.4);
-            startMiniMultiball(tr("Time Sequence 1-2-3 Complete!"));
+            const bool triggerOverdrive =
+                (m_sequencesCompleted % 2 == 0) && !m_miniMultiballUsedThisBall && !m_multiballActive;
+            if (triggerOverdrive) {
+                showBanner(tr("TIME SEQUENCE x2 • %1 MPH!").arg(shotMph),
+                           tr("+%1 • %2x TABLE • 2-BALL OVERDRIVE!").arg(seqBonus).arg(m_playfieldMultiplier),
+                           3.0);
+                triggerDmdClip("sequence", tr("SEQUENCE x2 LOCKED!"),
+                               tr("+%1 • 2-BALL OVERDRIVE!").arg(seqBonus), 3.4);
+                startMiniMultiball(tr("Double Time Sequence Complete!"));
+            } else {
+                const QString nextHint = m_miniMultiballUsedThisBall
+                                             ? tr("+%1 • %2x Table Multiplier!").arg(seqBonus).arg(m_playfieldMultiplier)
+                                             : tr("+%1 • %2x Table • 1 More Seq for 2-Ball!").arg(seqBonus).arg(m_playfieldMultiplier);
+                showBanner(tr("TIME SEQUENCE COMPLETE • %1 MPH!").arg(shotMph), nextHint, 2.8);
+                triggerDmdClip("sequence", tr("SEQUENCE LOCKED!"),
+                               tr("+%1 • %2X TABLE!").arg(seqBonus).arg(m_playfieldMultiplier), 3.0);
+            }
             return true;
         }
         m_sequenceTimer = 18.0;
@@ -903,10 +919,16 @@ void Backend::handlePhysicsEvent(const PhysicsEvent &ev) {
         else if (m_storyChapter == 4)
             advanceStoryProgress(1);
         if (m_gpuClearCount % 2 == 0) {
-            startMiniMultiball(tr("G-P-U Time Core Overclock!"));
+            m_playfieldMultiplier = std::min(6, m_playfieldMultiplier + 1);
+            const long long superBonus = 150000LL * m_storyLoop;
+            awardPoints(superBonus, false);
+            showBanner(tr("G-P-U SUPER OVERCLOCK!"),
+                       tr("+%1 • %2x Playfield Multiplier!").arg(pts + superBonus).arg(m_playfieldMultiplier), 2.5);
+            triggerDmdClip("overdrive", tr("G-P-U OVERCLOCK!"),
+                           tr("+%1 • %2X PLAYFIELD!").arg(pts + superBonus).arg(m_playfieldMultiplier), 2.8);
         } else {
-            showBanner(tr("G-P-U TIME CORE OVERCLOCK!"),
-                       tr("+%1 • %2x Bonus • 1 More for 2-Ball!").arg(pts).arg(m_bonusMultiplier), 2.3);
+            showBanner(tr("G-P-U TIME CORE CLEARED!"),
+                       tr("+%1 • %2x Bonus Multiplier").arg(pts).arg(m_bonusMultiplier), 2.2);
         }
         break;
     }
@@ -1236,8 +1258,14 @@ void Backend::handlePhysicsEvent(const PhysicsEvent &ev) {
         }
         m_audio.playSfx(SoundEffect::SaucerLock, 0.85f, 1.15f);
         m_gamepad.rumble(0.35f, 0.55f, 120);
-        m_bannerTimer = 0.0;
-        emit bannerChanged();
+        if (m_physics.balls().size() > 1) {
+            // During multiball, keep action flowing without interrupting the DMD or other balls!
+            showBanner(tr("DOC LAB MULTIBALL BONUS!"),
+                       tr("+%1 • %2").arg(m_lastLabBonus).arg(m_labPerkText), 2.0);
+        } else {
+            m_bannerTimer = 0.0;
+            emit bannerChanged();
+        }
         emit hudChanged();
         break;
     }
@@ -1325,6 +1353,7 @@ void Backend::serveNextBall() {
     m_hit88Announced = false;
     m_upperShotTimer = 0.0;
     m_upperLoopStreak = 0;
+    m_miniMultiballUsedThisBall = false;
     m_hurryUpTimer = 0.0;
     m_hurryUpValue = 0;
     m_physics.resetRollovers();
@@ -1385,9 +1414,10 @@ void Backend::stepSimulation(double dt) {
         return;
     }
 
-    // Decay timers (paused during a Scientist Lab Meeting so the player can
-    // read Doc's mission instructions on the upper DMD without losing timers!).
-    const bool inMeeting = m_physics.isScientistMeetingActive();
+    // Decay timers (paused during a single-ball Scientist Lab Meeting so the player can
+    // read Doc's mission instructions on the upper DMD without losing timers — NEVER paused
+    // during multiball when other balls are actively rolling!).
+    const bool inMeeting = m_physics.isScientistMeetingActive() && m_physics.balls().size() <= 1;
     if (!inMeeting) {
         if (m_ballSaveTimer > 0.0)
             m_ballSaveTimer = std::max(0.0, m_ballSaveTimer - clampedDt);
@@ -1543,7 +1573,7 @@ void Backend::pollGamepad() {
         if (nowLeft != m_padLeftActive) {
             m_padLeftActive = nowLeft;
             logTelemetryInput("L_flip", nowLeft ? pad.leftTrigger : 0.0);
-            if (nowLeft && m_physics.isScientistMeetingActive())
+            if (nowLeft && scientistMeetingActive())
                 releaseDocLab(false);
             if (!m_tilted) {
                 m_audio.playSfx(nowLeft ? SoundEffect::FlipperUp : SoundEffect::FlipperDown,
@@ -1561,7 +1591,7 @@ void Backend::pollGamepad() {
         if (nowRight != m_padRightActive) {
             m_padRightActive = nowRight;
             logTelemetryInput("R_flip", nowRight ? pad.rightTrigger : 0.0);
-            if (nowRight && m_physics.isScientistMeetingActive())
+            if (nowRight && scientistMeetingActive())
                 releaseDocLab(true);
             if (!m_tilted) {
                 m_audio.playSfx(nowRight ? SoundEffect::FlipperUp : SoundEffect::FlipperDown,

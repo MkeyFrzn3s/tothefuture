@@ -1116,37 +1116,195 @@ private slots:
         QVERIFY(!b1985.hurryUpActive());
         QVERIFY(b1985.score() >= beforeCollect + 900000);
 
-        // Time Sequence 1-2-3 completion spawns Flux Overdrive 2-Ball Mini-Multiball!
+        // Time Sequence 1-2-3 requires 2 completions for Flux Overdrive 2-Ball Mini-Multiball
+        // (and is capped to once per ball; G-P-U clears never spam multiball!).
         Backend seqB(dir.filePath("seq2b.json"), dir.path(), false);
         seqB.startGame();
+        seqB.handlePhysicsEvent({PhysicsEventType::UpperSectorCleared, -1, 146, 434, 0});
+        seqB.handlePhysicsEvent({PhysicsEventType::UpperSectorCleared, -1, 146, 434, 0});
+        QVERIFY2(!seqB.multiballActive(), "G-P-U clears should boost multiplier, not spam multiball!");
+
+        // First Time Sequence 1-2-3: big bonus + multiplier, no multiball yet.
         seqB.handlePhysicsEvent({PhysicsEventType::LeftOrbitPass, 0, 44, 210, 760});
         seqB.handlePhysicsEvent({PhysicsEventType::CybertruckRampShot, 0, 98, 378, 820});
         seqB.handlePhysicsEvent({PhysicsEventType::TimePortalRampShot, 1, 418, 352, 860});
-        QVERIFY(seqB.multiballActive());
+        QVERIFY2(!seqB.multiballActive(), "Single Time Sequence should not immediately spam multiball!");
+
+        // Second Time Sequence 1-2-3: earns Flux Overdrive 2-Ball Mini-Multiball!
+        seqB.handlePhysicsEvent({PhysicsEventType::LeftOrbitPass, 0, 44, 210, 760});
+        seqB.handlePhysicsEvent({PhysicsEventType::CybertruckRampShot, 0, 98, 378, 820});
+        seqB.handlePhysicsEvent({PhysicsEventType::TimePortalRampShot, 1, 418, 352, 860});
+        QVERIFY2(seqB.multiballActive(), "Double Time Sequence should trigger Flux Overdrive 2-Ball!");
+    }
+
+    void docLabNeverPausesOtherBallsDuringMultiball() {
+        QTemporaryDir dir;
+        Backend backend(dir.filePath("lab_mb.json"), dir.path(), false);
+        backend.startGame();
+        backend.mutablePhysics().clearBalls();
+
+        // Ball 1 captured in Doc's Lab; Ball 2 rolling freely in mid-playfield.
+        PinballBall b1;
+        b1.id = 1;
+        b1.x = backend.physics().scientistHoleCenter().x();
+        b1.y = backend.physics().scientistHoleCenter().y();
+        b1.vx = 0.0;
+        b1.vy = 0.0;
+        b1.lockedInScientistHole = true;
+        b1.scientistAutoReleaseTimer = 0.75;
+        b1.inPlungerLane = false;
+
+        PinballBall b2;
+        b2.id = 2;
+        b2.x = 240.0;
+        b2.y = 420.0;
+        b2.vx = -120.0;
+        b2.vy = 180.0;
+        b2.inPlungerLane = false;
+
+        backend.mutablePhysics().mutableBalls().append(b1);
+        backend.mutablePhysics().mutableBalls().append(b2);
+
+        // During multiball, DMD must NOT enter briefing pause and Ball 2 must keep rolling!
+        QVERIFY(!backend.scientistMeetingActive());
+        const double startX2 = b2.x;
+        const double startY2 = b2.y;
+        for (int i = 0; i < 18; ++i) // 0.30s
+            backend.stepSimulation(1.0 / 60.0);
+
+        QVERIFY2(backend.physics().balls().size() == 2, "Both multiballs must remain active!");
+        const auto &curB2 = backend.physics().balls()[1];
+        const double moved2 = std::hypot(curB2.x - startX2, curB2.y - startY2);
+        QVERIFY2(moved2 > 60.0,
+                 qPrintable(QString("Doc Lab froze other ball during multiball! moved=%1px").arg(moved2)));
+
+        // After ~0.9s total, Ball 1 must auto-kick cleanly out of Doc's Lab without needing a flipper press!
+        for (int i = 0; i < 42; ++i) // +0.70s = 1.00s total
+            backend.stepSimulation(1.0 / 60.0);
+        QVERIFY(!backend.physics().isScientistMeetingActive());
+    }
+
+    void bottomLeftFlipperHitsDocLabComfortably() {
+        int docLabHits = 0;
+        for (int ms = 420; ms <= 880; ms += 10) {
+            PinballPhysics phys;
+            PinballBall b;
+            b.id = 1;
+            b.x = 72.0;
+            b.y = 716.0;
+            b.vx = 0.0;
+            b.vy = 340.0;
+            b.inPlungerLane = false;
+            phys.mutableBalls().append(b);
+
+            double elapsed = 0.0;
+            bool flipped = false;
+            bool hitLab = false;
+            for (int step = 0; step < 300 && !hitLab; ++step) {
+                const double dt = 1.0 / 120.0;
+                elapsed += dt;
+                if (!flipped && elapsed >= ms / 1000.0) {
+                    phys.setLeftFlipper(true);
+                    flipped = true;
+                }
+                for (const auto &ev : phys.step(dt)) {
+                    if (ev.type == PhysicsEventType::ScientistMeeting)
+                        hitLab = true;
+                }
+            }
+            if (hitLab)
+                docLabHits++;
+        }
+        QVERIFY2(docLabHits >= 4,
+                 qPrintable(QString("Doc Lab window too tight from bottom-left flipper: %1 timings").arg(docLabHits)));
     }
 
     void physicsUpperFlipperReachesAllFourPlays() {
-        bool hitLockOrSpinner = false;
+        // 1. Verify natural WARP ramp exit glides smoothly along the Upper-Right Flipper
+        //    with zero hopping (maxGap < 3.0px) and feeds the bottom-left flipper safely when unflipped!
+        {
+            PinballPhysics phys;
+            PinballBall b;
+            b.id = 1;
+            b.x = 418.0;
+            b.y = 352.0;
+            b.onRamp = true;
+            b.rampId = 1;
+            b.rampProgress = 0.99;
+            b.inPlungerLane = false;
+            phys.mutableBalls().append(b);
+
+            const auto &uf = phys.flippers()[2];
+            const QPointF tip = uf.tip();
+            const double abx = tip.x() - uf.pivot.x();
+            const double aby = tip.y() - uf.pivot.y();
+            const double lenSq = abx * abx + aby * aby;
+            double maxGap = 0.0;
+            double xAtBottom = -1.0;
+
+            for (int f = 0; f < 180; ++f) {
+                phys.step(1.0 / 60.0);
+                if (phys.balls().isEmpty())
+                    break;
+                const auto &cur = phys.balls().first();
+                if (cur.onRamp)
+                    continue;
+                const double rawT = ((cur.x - uf.pivot.x()) * abx + (cur.y - uf.pivot.y()) * aby) / lenSq;
+                if (rawT >= 0.05 && rawT <= 0.95 && cur.y < 520.0) {
+                    const double cx = uf.pivot.x() + abx * rawT;
+                    const double cy = uf.pivot.y() + aby * rawT;
+                    const double fRad = uf.baseRadius + (uf.tipRadius - uf.baseRadius) * rawT;
+                    const double gap = std::hypot(cur.x - cx, cur.y - cy) - (cur.radius + fRad);
+                    maxGap = std::max(maxGap, gap);
+                }
+                if (xAtBottom < 0.0 && cur.y >= 855.0)
+                    xAtBottom = cur.x;
+            }
+            QVERIFY2(maxGap < 3.0,
+                     qPrintable(QString("Ball hopped over upper-right flipper! maxGap=%1px").arg(maxGap)));
+            QVERIFY2(xAtBottom > 120.0 && xAtBottom < 225.0,
+                     qPrintable(QString("Unflipped WARP exit missed bottom-left flipper! x@855=%1").arg(xAtBottom)));
+        }
+
+        // 2. Sweep real human flip timings on natural WARP ramp exit: all 4 plays must be cleanly reachable!
+        bool hitClockLock = false;
         bool hitCrossLoop = false;
         bool hitCyberRamp = false;
         bool hitGpuOrDrops = false;
-        for (int s = 0; s < 25; ++s) {
-            const double frac = 0.04 + 0.038 * s;
+        for (int ms = 290; ms <= 560; ms += 10) {
             PinballPhysics phys;
-            const auto &f = phys.flippers()[2];
             PinballBall b;
             b.id = 1;
-            b.x = f.pivot.x() + std::cos(f.restAngle) * f.length * frac;
-            b.y = f.pivot.y() + std::sin(f.restAngle) * f.length * frac -
-                  (f.baseRadius + (f.tipRadius - f.baseRadius) * frac + b.radius) + 1.5;
-            b.vy = 50.0;
+            b.x = 418.0;
+            b.y = 352.0;
+            b.onRamp = true;
+            b.rampId = 1;
+            b.rampProgress = 0.99;
             b.inPlungerLane = false;
             phys.mutableBalls().append(b);
-            phys.setRightFlipper(true);
-            for (int k = 0; k < 120; ++k) {
-                for (const auto &ev : phys.step(1.0 / 60.0)) {
-                    if (ev.type == PhysicsEventType::ClockTowerSaucer || ev.type == PhysicsEventType::SpinnerTick)
-                        hitLockOrSpinner = true;
+
+            bool exited = false;
+            double sinceExit = 0.0;
+            bool flipped = false;
+            bool hitFlipper = false;
+            for (int step = 0; step < 360; ++step) {
+                const double dt = 1.0 / 120.0;
+                if (exited)
+                    sinceExit += dt;
+                if (exited && !flipped && sinceExit >= ms / 1000.0) {
+                    phys.setRightFlipper(true);
+                    flipped = true;
+                }
+                const auto evs = phys.step(dt);
+                if (!phys.balls().isEmpty() && !phys.balls().first().onRamp && !exited)
+                    exited = true;
+                for (const auto &ev : evs) {
+                    if (ev.type == PhysicsEventType::FlipperHit && ev.elementId == 2)
+                        hitFlipper = true;
+                    if (!hitFlipper)
+                        continue;
+                    if (ev.type == PhysicsEventType::ClockTowerSaucer)
+                        hitClockLock = true;
                     if (ev.type == PhysicsEventType::LeftOrbitPass)
                         hitCrossLoop = true;
                     if (ev.type == PhysicsEventType::CybertruckRampShot)
@@ -1156,10 +1314,10 @@ private slots:
                 }
             }
         }
-        QVERIFY2(hitLockOrSpinner, "Upper-Right Flipper missed Spinner/Clock Lock!");
-        QVERIFY2(hitCrossLoop, "Upper-Right Flipper missed Left Orbit Cross-Loop!");
-        QVERIFY2(hitCyberRamp, "Upper-Right Flipper missed Cybertruck Ramp!");
-        QVERIFY2(hitGpuOrDrops, "Upper-Right Flipper missed G-P-U / angled 1-9-5 Drop Targets!");
+        QVERIFY2(hitClockLock, "Upper-Right Flipper natural WARP feed missed Clock Tower Lock!");
+        QVERIFY2(hitCrossLoop, "Upper-Right Flipper natural WARP feed missed Left Orbit Cross-Loop!");
+        QVERIFY2(hitCyberRamp, "Upper-Right Flipper natural WARP feed missed Cybertruck Ramp!");
+        QVERIFY2(hitGpuOrDrops, "Upper-Right Flipper natural WARP feed missed G-P-U / angled 1-9-5 Drop Targets!");
     }
 
     void extraBallsAreStrictlyCappedAndGameEndsCleanly() {

@@ -664,7 +664,7 @@ void PlayfieldItem::drawBallChannels(QPainter *p, const QColor &accent, const QC
     }
 
     // 4. Upper-Right Flipper feed channel & Lower Left/Right Inlane + Outlane recessed tracks.
-    drawPhysicalTrack({{480.0, 344.0}, {468.0, 402.0}, {455.0, 452.0}}, 13.5, cyan);
+    drawPhysicalTrack({{480.0, 344.0}, {475.0, 396.0}, {463.0, 432.0}, {445.0, 452.0}}, 13.5, cyan);
     drawPhysicalTrack({{73.0, 728.0}, {73.0, 796.0}, {136.0, 856.0}}, 14.5, QColor("#a5c8ff"));
     drawPhysicalTrack({{431.0, 704.0}, {431.0, 796.0}, {368.0, 856.0}}, 14.5, QColor("#a5c8ff"));
     drawPhysicalTrack({{36.0, 738.0}, {36.0, 838.0}, {154.0, 926.0}}, 13.0, QColor("#ffae55"));
@@ -1364,7 +1364,7 @@ void PlayfieldItem::drawStaticRailsAndPosts(QPainter *p, const QColor &accent) c
     // Bolted chrome posts on inlane divider tips, Time Sector corners, and upper bumper-nest reflectors.
     for (const QPointF &post : QVector<QPointF>{
              {54, 736}, {54, 793}, {450, 694}, {450, 793},
-             {168, 448}, {468, 428}}) {
+             {168, 448}, {471, 432}}) {
         drawChromePost(p, post, 5.2, accent);
     }
     for (const QPointF &nest : phys.nestPosts())
@@ -2675,8 +2675,7 @@ void PlayfieldItem::paint(QPainter *p) {
         drawArrowInsert(p, {274.0, 442.0}, 0.0, 9.0, accent, flxWave0);
         drawArrowInsert(p, {274.0, 384.0}, 0.0, 9.4, cyan, flxWave1);
 
-        // Upper-Right Flipper 4-Play Visual Clarity:
-        // 1) Glowing cyan LOOP chevron in the open cross-lane between Clock Tower & Cyber Ramp!
+        // Upper-Right Flipper glowing cyan LOOP insert in the cross-lane between Clock Tower & Cyber Ramp.
         bool ballNearUpper = false;
         for (const auto &b : phys.balls()) {
             if (!b.inPlungerLane && !b.onRamp && b.x > 375.0 && b.y > 335.0 && b.y < 515.0) {
@@ -2687,27 +2686,6 @@ void PlayfieldItem::paint(QPainter *p) {
         const double loopLit = ballNearUpper ? 1.0 : (0.32 + 0.50 * flxWave0);
         drawArrowInsert(p, {88.0, 316.0}, -54.0, 9.2, cyan, loopLit);
         drawPillInsert(p, QRectF(72.0, 297.0, 40.0, 11.5), cyan, loopLit * 0.85, QStringLiteral("LOOP"));
-
-        // 2) Live 4-Play fan sightlines glowing softly when a ball enters the Upper-Right Flipper!
-        if (ballNearUpper || m_backend->upperShotActive()) {
-            const double sAlpha = ballNearUpper ? (0.45 + 0.35 * flxWave0) : 0.25;
-            const QPointF targets[4] = {
-                {159.0, 299.0}, // Play 1: Spinner -> Clock Lock
-                {88.0,  316.0}, // Play 2: Upper Cross-Loop
-                {116.0, 376.0}, // Play 3: Cybertruck Ramp
-                {130.0, 438.0}  // Play 4: G-P-U / angled 1-9-5
-            };
-            const QColor cols[4] = {cyan, cyan, accent, accent};
-            p->save();
-            for (int i = 0; i < 4; ++i) {
-                const QPointF origin(408.0, 476.0);
-                QColor lc = cols[i];
-                lc.setAlphaF(sAlpha * 0.55);
-                p->setPen(QPen(lc, 1.8, Qt::DotLine, Qt::RoundCap));
-                p->drawLine(origin, targets[i]);
-            }
-            p->restore();
-        }
     }
 
     // 88 MPH Lightning Hurry-Up pulsing target beacon (alternating Cyber Ramp / Clock Lock)!

@@ -32,6 +32,9 @@ struct PinballBall {
     bool lockedInSaucer = false;
     double saucerTimer = 0.0;
     bool lockedInScientistHole = false;
+    double scientistAutoReleaseTimer = 0.0; // >0 during multiball so Lab never stalls multiball play
+    int lastFlipperId = -1;
+    double flipperShotCooldown = 0.0;
     double stuckTimer = 0.0;
     QVector<QPointF> trail;
 };
@@ -263,9 +266,9 @@ private:
     QVector<QPointF> m_portalRampPath;
 
     QPointF m_saucerCenter{114.0, 246.0};
-    double m_saucerRadius = 20.0;
+    double m_saucerRadius = 25.0;
     QPointF m_scientistHoleCenter{422.0, 566.0};
-    double m_scientistHoleRadius = 21.0;
+    double m_scientistHoleRadius = 25.0;
     double m_scientistCooldown = 0.0;
     double m_scientistGlow = 0.0;
     double m_scientistGraceTimer = 0.0;
