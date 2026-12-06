@@ -3084,38 +3084,20 @@ void PlayfieldItem::paint(QPainter *p) {
             const double rr = b.radius * sBall;
 
             p->save();
-            // Glowing motion trail in 3D space (flares into iconic twin fire tire tracks at 88 MPH!).
+            // Crisp motion trail in 3D space (twin fire tire tracks ignite exclusively on the Cybertruck Ramp!).
             if (b.trail.size() >= 2) {
-                const bool fire88 = !b.onRamp && m_backend->speedMph() >= 84;
+                const bool onCyberRamp = b.onRamp && b.rampId == 0;
                 for (int i = 1; i < b.trail.size(); ++i) {
                     const double frac = 1.0 - static_cast<double>(i) / b.trail.size();
                     const QPointF p0 = b.trail[i - 1];
                     const QPointF p1 = b.trail[i];
-                    if (fire88) {
-                        double tx = p0.x() - p1.x();
-                        double ty = p0.y() - p1.y();
-                        const double len = std::hypot(tx, ty);
-                        const double nx = len > 1e-4 ? (-ty / len) * 4.2 : 4.2;
-                        const double ny = len > 1e-4 ? (tx / len) * 4.2 : 0.0;
-                        for (double side : {-1.0, 1.0}) {
-                            const QPointF a = project3D(p0.x() + nx * side, p0.y() + ny * side, ballZ * 0.4, true);
-                            const QPointF c = project3D(p1.x() + nx * side, p1.y() + ny * side, ballZ * 0.4, true);
-                            p->setPen(QPen(QColor(255, 90, 0, static_cast<int>(195 * frac)), 3.2 * frac + 0.8,
-                                           Qt::SolidLine, Qt::RoundCap));
-                            p->drawLine(a, c);
-                            p->setPen(QPen(QColor(255, 240, 145, static_cast<int>(215 * frac)), 1.2 * frac + 0.4,
-                                           Qt::SolidLine, Qt::RoundCap));
-                            p->drawLine(a, c);
-                        }
-                    } else {
-                        const double alpha = frac * (b.onRamp ? 0.52 : 0.30);
-                        QColor tc = b.onRamp ? QColor("#FF8C00") : QColor("#7CE8FF");
-                        tc.setAlphaF(alpha);
-                        const QPointF tp0 = project3D(p0.x(), p0.y(), ballZ, true);
-                        const QPointF tp1 = project3D(p1.x(), p1.y(), ballZ, true);
-                        p->setPen(QPen(tc, rr * (1.15 - 0.75 * i / b.trail.size()), Qt::SolidLine, Qt::RoundCap));
-                        p->drawLine(tp0, tp1);
-                    }
+                    const double alpha = frac * (b.onRamp ? 0.52 : 0.30);
+                    QColor tc = onCyberRamp ? QColor("#FF8C00") : QColor("#7CE8FF");
+                    tc.setAlphaF(alpha);
+                    const QPointF tp0 = project3D(p0.x(), p0.y(), ballZ, true);
+                    const QPointF tp1 = project3D(p1.x(), p1.y(), ballZ, true);
+                    p->setPen(QPen(tc, rr * (1.15 - 0.75 * i / b.trail.size()), Qt::SolidLine, Qt::RoundCap));
+                    p->drawLine(tp0, tp1);
                 }
             }
 
@@ -3192,28 +3174,20 @@ void PlayfieldItem::paint(QPainter *p) {
             drawHabitrail3D(p, phys.portalRampPath(), portalCol.lighter(120), portalCol, phys.portalRampGlow());
         }
 
-        // Iconic Twin Fire Tire Tracks roaring along the elevated 3D glass ramps!
+        // Iconic Twin Fire Tire Tracks ignite exclusively when a ball rides the Cybertruck Ramp!
         {
-            double cyberFireU = 0.0, portalFireU = 0.0;
-            bool ballOnCyber = false, ballOnPortal = false;
+            double cyberFireU = 0.0;
+            bool ballOnCyber = false;
             for (const auto &ball : phys.balls()) {
                 if (ball.onRamp && ball.rampId == 0) {
                     ballOnCyber = true;
                     cyberFireU = std::max(cyberFireU, ball.rampProgress);
-                } else if (ball.onRamp && ball.rampId == 1) {
-                    ballOnPortal = true;
-                    portalFireU = std::max(portalFireU, ball.rampProgress);
                 }
             }
             if (ballOnCyber)
                 drawRampFireTracks(p, phys.rampPath(), cyberFireU, 1.0, true);
             else if (phys.rampGlow() > 0.05)
                 drawRampFireTracks(p, phys.rampPath(), 1.0, phys.rampGlow(), true);
-
-            if (ballOnPortal)
-                drawRampFireTracks(p, phys.portalRampPath(), portalFireU, 1.0, true);
-            else if (phys.portalRampGlow() > 0.05)
-                drawRampFireTracks(p, phys.portalRampPath(), 1.0, phys.portalRampGlow(), true);
         }
 
         // Elevated ramp balls flying INSIDE/OVER the 3D crystal-glass chutes!
@@ -3296,26 +3270,18 @@ void PlayfieldItem::paint(QPainter *p) {
             drawHabitrail(p, phys.portalRampPath(), portalCol.lighter(120), portalCol, phys.portalRampGlow());
         }
         {
-            double cyberFireU = 0.0, portalFireU = 0.0;
-            bool ballOnCyber = false, ballOnPortal = false;
+            double cyberFireU = 0.0;
+            bool ballOnCyber = false;
             for (const auto &ball : phys.balls()) {
                 if (ball.onRamp && ball.rampId == 0) {
                     ballOnCyber = true;
                     cyberFireU = std::max(cyberFireU, ball.rampProgress);
-                } else if (ball.onRamp && ball.rampId == 1) {
-                    ballOnPortal = true;
-                    portalFireU = std::max(portalFireU, ball.rampProgress);
                 }
             }
             if (ballOnCyber)
                 drawRampFireTracks(p, phys.rampPath(), cyberFireU, 1.0, false);
             else if (phys.rampGlow() > 0.05)
                 drawRampFireTracks(p, phys.rampPath(), 1.0, phys.rampGlow(), false);
-
-            if (ballOnPortal)
-                drawRampFireTracks(p, phys.portalRampPath(), portalFireU, 1.0, false);
-            else if (phys.portalRampGlow() > 0.05)
-                drawRampFireTracks(p, phys.portalRampPath(), 1.0, phys.portalRampGlow(), false);
         }
         for (const auto &ball : phys.balls())
             if (ball.onRamp)

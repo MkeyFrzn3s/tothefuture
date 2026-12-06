@@ -1,107 +1,98 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
   <title>To the Future</title>
-  <desc>A vertical pinball playfield seen from the front in Omarchy Tokyo Night colors: dark cabinet with hard drop shadow, curved top arch, three glowing pop bumpers, a gleaming chrome steel pinball blasting upward leaving iconic twin blazing fire tire tracks, and a pair of tapered lilac flippers.</desc>
+  <desc>A gleaming chrome steel pinball blasting upward-right leaving iconic twin blazing fire tire tracks.</desc>
   <defs>
-    <linearGradient id="cabinet" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#202333"/>
-      <stop offset="1" stop-color="#151722"/>
+    <!-- Fire track outer crimson-to-orange gradient -->
+    <linearGradient id="fireOuter" x1="0.06" y1="0.94" x2="0.88" y2="0.14">
+      <stop offset="0" stop-color="#c91f00" stop-opacity="0.72"/>
+      <stop offset="0.32" stop-color="#ff3b00" stop-opacity="0.96"/>
+      <stop offset="0.70" stop-color="#ff7a00" stop-opacity="1"/>
+      <stop offset="1" stop-color="#ffb020" stop-opacity="1"/>
     </linearGradient>
-    <linearGradient id="cyanGlow" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#7aa2f7"/>
-      <stop offset="1" stop-color="#7dcfff"/>
+
+    <!-- Fire track inner white-hot molten core gradient -->
+    <linearGradient id="fireCore" x1="0.12" y1="0.88" x2="0.88" y2="0.14">
+      <stop offset="0" stop-color="#ff7a00" stop-opacity="0.35"/>
+      <stop offset="0.35" stop-color="#ffbe0b" stop-opacity="0.96"/>
+      <stop offset="0.75" stop-color="#fff099" stop-opacity="1"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity="1"/>
     </linearGradient>
-    <linearGradient id="goldGlow" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#f0c674"/>
-      <stop offset="1" stop-color="#e0af68"/>
-    </linearGradient>
-    <linearGradient id="flipper" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#c4a7ff"/>
-      <stop offset="1" stop-color="#9d7cd8"/>
-    </linearGradient>
-    <linearGradient id="fireOuter" x1="0" y1="1" x2="1" y2="0">
-      <stop offset="0" stop-color="#ff3b00" stop-opacity="0.15"/>
-      <stop offset="0.35" stop-color="#ff4d00" stop-opacity="0.95"/>
-      <stop offset="1" stop-color="#ff9e3b" stop-opacity="1"/>
-    </linearGradient>
-    <linearGradient id="fireCore" x1="0" y1="1" x2="1" y2="0">
-      <stop offset="0" stop-color="#ff9e3b" stop-opacity="0.1"/>
-      <stop offset="0.4" stop-color="#ffd166" stop-opacity="0.95"/>
-      <stop offset="1" stop-color="#fff7c2" stop-opacity="1"/>
-    </linearGradient>
-    <radialGradient id="ball" cx="35%" cy="30%" r="68%">
+
+    <!-- Gleaming mirror-chrome pinball sphere gradient -->
+    <radialGradient id="chromeBall" cx="34%" cy="28%" r="70%">
       <stop offset="0" stop-color="#ffffff"/>
-      <stop offset="0.35" stop-color="#dbe4ff"/>
-      <stop offset="0.72" stop-color="#7aa2f7"/>
-      <stop offset="1" stop-color="#3b4261"/>
+      <stop offset="0.24" stop-color="#eef4ff"/>
+      <stop offset="0.54" stop-color="#b0c0d8"/>
+      <stop offset="0.80" stop-color="#56647a"/>
+      <stop offset="0.95" stop-color="#2a3242"/>
+      <stop offset="1" stop-color="#1c2130"/>
+    </radialGradient>
+
+    <!-- Warm fire-light reflection on the lower-left chrome hemisphere -->
+    <radialGradient id="fireBounce" cx="22%" cy="82%" r="58%">
+      <stop offset="0" stop-color="#ff8c1a" stop-opacity="0.92"/>
+      <stop offset="0.48" stop-color="#ff5500" stop-opacity="0.34"/>
+      <stop offset="1" stop-color="#ff5500" stop-opacity="0"/>
     </radialGradient>
   </defs>
 
-  <!-- Vertical pinball cabinet body with single crisp hard drop shadow (matching Omacalc / Omacut). -->
-  <rect x="88" y="50" width="336" height="432" rx="30" fill="#0e0f17"/>
-  <rect x="88" y="40" width="336" height="432" rx="30" fill="url(#cabinet)" stroke="#414868" stroke-width="4.5"/>
+  <!-- UPPER-LEFT BLAZING TIRE TRACK (tapered fiery ribbon with licking flame crests) -->
+  <path d="M40 408
+           Q84 358 106 320
+           Q104 294 126 284
+           Q122 302 134 306
+           Q154 282 174 252
+           Q172 222 198 210
+           Q192 232 206 238
+           Q232 214 254 184
+           Q258 164 282 158
+           L304 196
+           Q222 262 146 332
+           Q88 384 40 408 Z"
+        fill="url(#fireOuter)"/>
+  <!-- Upper-left white-hot molten inner flame core -->
+  <path d="M74 378
+           Q148 308 214 248
+           Q250 218 292 184
+           L300 194
+           Q252 232 204 274
+           Q136 334 74 378 Z"
+        fill="url(#fireCore)"/>
 
-  <!-- Recessed playfield arch rail & side inlane guides. -->
-  <path d="M116 206 V176 A140 120 0 0 1 396 176 V206" fill="none" stroke="#3b4261" stroke-width="10" stroke-linecap="round"/>
-  <path d="M150 96 A140 120 0 0 1 362 96" fill="none" stroke="url(#cyanGlow)" stroke-width="5" stroke-linecap="round" opacity="0.65"/>
-  <path d="M116 286 V356 L154 388" fill="none" stroke="#414868" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M396 286 V356 L358 388" fill="none" stroke="#414868" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- LOWER-RIGHT BLAZING TIRE TRACK (parallel tapered fiery ribbon with licking flame crests) -->
+  <path d="M104 470
+           Q148 418 174 380
+           Q172 356 196 346
+           Q190 364 202 368
+           Q224 344 246 314
+           Q244 284 270 272
+           Q264 294 278 300
+           Q306 274 330 246
+           Q334 226 356 222
+           L368 256
+           Q286 324 210 394
+           Q152 446 104 470 Z"
+        fill="url(#fireOuter)"/>
+  <!-- Lower-right white-hot molten inner flame core -->
+  <path d="M138 440
+           Q212 370 278 310
+           Q314 280 356 244
+           L364 254
+           Q316 292 268 334
+           Q200 394 138 440 Z"
+        fill="url(#fireCore)"/>
 
-  <!-- Top Center Pop Bumper (warm Flux gold ring). -->
-  <circle cx="256" cy="141" r="35" fill="#0e0f17"/>
-  <circle cx="256" cy="134" r="35" fill="url(#goldGlow)"/>
-  <circle cx="256" cy="134" r="21" fill="#1a1b26"/>
-  <circle cx="256" cy="134" r="9.5" fill="#7dcfff"/>
+  <!-- Flying glowing sparks off the blazing tire tracks -->
+  <circle cx="84" cy="288" r="6.5" fill="#ff8c1a"/>
+  <circle cx="138" cy="222" r="5" fill="#ffd166"/>
+  <circle cx="242" cy="404" r="6.5" fill="#ff6b00"/>
+  <circle cx="308" cy="348" r="5" fill="#ffd166"/>
 
-  <!-- Left & Right Lower Pop Bumpers (Omarchy cyan-blue rings). -->
-  <circle cx="178" cy="212" r="31" fill="#0e0f17"/>
-  <circle cx="178" cy="206" r="31" fill="url(#cyanGlow)"/>
-  <circle cx="178" cy="206" r="18" fill="#1a1b26"/>
-  <circle cx="178" cy="206" r="8" fill="#e0af68"/>
-
-  <circle cx="334" cy="212" r="31" fill="#0e0f17"/>
-  <circle cx="334" cy="206" r="31" fill="url(#cyanGlow)"/>
-  <circle cx="334" cy="206" r="18" fill="#1a1b26"/>
-  <circle cx="334" cy="206" r="8" fill="#e0af68"/>
-
-  <!-- Iconic Twin Blazing Fire Tire Tracks roaring behind the chrome pinball! -->
-  <!-- Warm heat bloom beneath both tracks -->
-  <path d="M174 374 Q202 320 258 272" fill="none" stroke="#ff3b00" stroke-width="20" stroke-linecap="round" opacity="0.30"/>
-  <path d="M198 388 Q228 336 280 288" fill="none" stroke="#ff3b00" stroke-width="20" stroke-linecap="round" opacity="0.30"/>
-  <!-- Outer fiery red-orange twin tracks -->
-  <path d="M174 374 Q202 320 258 272" fill="none" stroke="url(#fireOuter)" stroke-width="11" stroke-linecap="round"/>
-  <path d="M198 388 Q228 336 280 288" fill="none" stroke="url(#fireOuter)" stroke-width="11" stroke-linecap="round"/>
-  <!-- White-hot yellow molten flame cores -->
-  <path d="M177 371 Q204 320 258 272" fill="none" stroke="url(#fireCore)" stroke-width="4.4" stroke-linecap="round"/>
-  <path d="M201 385 Q230 335 280 288" fill="none" stroke="url(#fireCore)" stroke-width="4.4" stroke-linecap="round"/>
-  <!-- Stylized flame tongues licking upward off the burning tire tracks -->
-  <path d="M198 334 Q194 316 206 310 Q204 322 212 324 Z" fill="#ff7b00"/>
-  <path d="M225 304 Q223 284 236 280 Q232 292 241 296 Z" fill="#ffd166"/>
-  <path d="M245 328 Q248 310 260 307 Q254 319 262 324 Z" fill="#ff6b00"/>
-
-  <!-- Gleaming Chrome Steel Pinball blasting upward from the twin fire tracks! -->
-  <circle cx="272" cy="285" r="30" fill="#0e0f17" opacity="0.72"/>
-  <circle cx="272" cy="278" r="30" fill="url(#ball)"/>
-  <circle cx="260" cy="266" r="8" fill="#ffffff" opacity="0.94"/>
-  <!-- Subtle warm flame reflection on the lower-left chrome rim -->
-  <path d="M251 293 A24 24 0 0 0 278 302" fill="none" stroke="#ff9e3b" stroke-width="3.2" stroke-linecap="round" opacity="0.85"/>
-
-  <!-- Iconic Tapered Left & Right Pinball Flippers (Omarchy lilac accent with hard shadows). -->
-  <!-- Left Flipper -->
-  <path d="M144 377 A20 20 0 0 0 138 414 L224 440 A11 11 0 0 0 232 419 L158 376 A20 20 0 0 0 144 377 Z"
-        fill="#0e0f17" transform="translate(0 7)"/>
-  <path d="M144 377 A20 20 0 0 0 138 414 L224 440 A11 11 0 0 0 232 419 L158 376 A20 20 0 0 0 144 377 Z"
-        fill="url(#flipper)"/>
-  <circle cx="150" cy="396" r="8.5" fill="#1a1b26" opacity="0.5"/>
-  <circle cx="150" cy="396" r="4.5" fill="#c0caf5"/>
-
-  <!-- Right Flipper -->
-  <path d="M368 377 A20 20 0 0 1 374 414 L288 440 A11 11 0 0 1 280 419 L354 376 A20 20 0 0 1 368 377 Z"
-        fill="#0e0f17" transform="translate(0 7)"/>
-  <path d="M368 377 A20 20 0 0 1 374 414 L288 440 A11 11 0 0 1 280 419 L354 376 A20 20 0 0 1 368 377 Z"
-        fill="url(#flipper)"/>
-  <circle cx="362" cy="396" r="8.5" fill="#1a1b26" opacity="0.5"/>
-  <circle cx="362" cy="396" r="4.5" fill="#c0caf5"/>
-
-  <!-- Center rubber drain post accent dot between the flippers. -->
-  <circle cx="256" cy="442" r="7.5" fill="#e0af68"/>
+  <!-- GLEAMING CHROME STEEL PINBALL blasting ahead of the twin tire fire tracks -->
+  <circle cx="350" cy="180" r="112" fill="#0d0f18" opacity="0.46"/>
+  <circle cx="344" cy="170" r="112" fill="url(#chromeBall)" stroke="#1b2030" stroke-width="5"/>
+  <circle cx="344" cy="170" r="109" fill="url(#fireBounce)"/>
+  <path d="M254 218 A100 100 0 0 0 340 270" fill="none" stroke="#ffba52" stroke-width="6.5" stroke-linecap="round" opacity="0.88"/>
+  <ellipse cx="304" cy="124" rx="34" ry="21" transform="rotate(-32 304 124)" fill="#ffffff" opacity="0.95"/>
+  <circle cx="272" cy="160" r="9" fill="#ffffff" opacity="0.65"/>
 </svg>
