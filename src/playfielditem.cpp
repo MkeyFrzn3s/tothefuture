@@ -1450,7 +1450,7 @@ void PlayfieldItem::drawStaticRailsAndPosts(QPainter *p, const QColor &accent) c
 
     // Bolted chrome posts on inlane divider tips, Time Sector corners, and upper bumper-nest reflectors.
     for (const QPointF &post : QVector<QPointF>{
-             {54, 736}, {54, 793}, {450, 694}, {450, 793},
+             {54, 736}, {54, 780}, {450, 694}, {450, 780},
              {168, 448}, {471, 432}}) {
         drawChromePost(p, post, 5.2, accent);
     }

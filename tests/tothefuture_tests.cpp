@@ -803,7 +803,7 @@ private slots:
                     }
                 }
             }
-            QVERIFY2(minVy < -100.0 && peakReboundSpeed > 320.0 && maxGap > 12.0,
+            QVERIFY2(minVy < -75.0 && peakReboundSpeed > 240.0 && maxGap > 12.0,
                      qPrintable(QString("Fast ball stuck to raised flipper rubber! minVy=%1 spd=%2 gap=%3")
                                     .arg(minVy).arg(peakReboundSpeed).arg(maxGap)));
         }
@@ -1566,50 +1566,142 @@ private slots:
     }
 
     void highSpeedBallsRunOverLiftedFlipperInsteadOfStopping() {
-        // High-speed playfield drops & diagonal shots onto an already-lifted flipper
-        // MUST carry over the raised blade past the tip (x > 224) instead of dead-stopping
-        // in the cradle pocket, while a gentle low-speed trickle still cradles cleanly.
-        struct Case { const char *name; double x, y, vx, vy; };
-        const Case fastCases[] = {
-            {"Drop fast t=0.40", 172.0, 810.0, 0.0, 750.0},
-            {"Drop fast t=0.55", 182.0, 815.0, 0.0, 620.0},
-            {"Drop fast t=0.80", 199.0, 805.0, 0.0, 620.0},
-            {"Diag fast mid",    160.0, 740.0, 150.0, 500.0},
-            {"Diag fast sling",  240.0, 750.0, -260.0, 480.0},
+        auto distToFlipper = [](const PinballBall &b, const Flipper &f) {
+            const QPointF tip = f.tip();
+            const double abx = tip.x() - f.pivot.x();
+            const double aby = tip.y() - f.pivot.y();
+            const double t = qBound(0.0, ((b.x - f.pivot.x()) * abx + (b.y - f.pivot.y()) * aby) / (abx * abx + aby * aby), 1.0);
+            const double cx = f.pivot.x() + abx * t;
+            const double cy = f.pivot.y() + aby * t;
+            const double r = f.baseRadius + (f.tipRadius - f.baseRadius) * t;
+            return std::hypot(b.x - cx, b.y - cy) - (b.radius + r);
         };
-        for (const auto &c : fastCases) {
+
+        // 1. Curved zero-bounce inlane -> DOWN flipper must glide smoothly with ZERO hop & ZERO fake accel!
+        for (bool rightSide : {false, true}) {
+            PinballPhysics phys;
+            PinballBall b;
+            b.id = 1;
+            b.x = rightSide ? 432.0 : 72.0;
+            b.y = 716.0;
+            b.vx = 0.0;
+            b.vy = 340.0;
+            b.inPlungerLane = false;
+            phys.mutableBalls().append(b);
+
+            const auto &fl = phys.flippers()[rightSide ? 1 : 0];
+            double prevSpd = 340.0;
+            double maxFakeAccel = 0.0;
+            double maxBladeHop = 0.0;
+            bool touchedBlade = false;
+            for (int f = 0; f < 45; ++f) {
+                const double oldY = phys.balls().first().y;
+                phys.step(1.0 / 60.0);
+                if (phys.balls().isEmpty())
+                    break;
+                const auto &c = phys.balls().first();
+                const double spd = std::hypot(c.vx, c.vy);
+                const double dy = std::max(0.0, c.y - oldY);
+                const double maxPassive = std::sqrt(prevSpd * prevSpd + 2.0 * 1120.0 * dy) + 6.0;
+                if (spd > maxPassive)
+                    maxFakeAccel = std::max(maxFakeAccel, spd - maxPassive);
+                prevSpd = spd;
+
+                const double gap = distToFlipper(c, fl);
+                const bool overBlade = rightSide ? (c.x < 352.0 && c.x > 290.0) : (c.x > 152.0 && c.x < 214.0);
+                if (overBlade) {
+                    if (gap < 1.5)
+                        touchedBlade = true;
+                    if (touchedBlade)
+                        maxBladeHop = std::max(maxBladeHop, std::max(0.0, gap));
+                }
+            }
+            QVERIFY2(touchedBlade && maxBladeHop < 3.5,
+                     qPrintable(QString("Inlane->down flipper bumped! side=%1 hop=%2").arg(rightSide).arg(maxBladeHop)));
+            QVERIFY2(maxFakeAccel < 1.0,
+                     qPrintable(QString("Inlane->down flipper artificially accelerated! jump=%1").arg(maxFakeAccel)));
+        }
+
+        // 2. High-speed channel ball -> LIFTED flipper flows smoothly up & over the tip with ZERO fake accel!
+        for (bool rightSide : {false, true}) {
+            PinballPhysics phys;
+            if (rightSide)
+                phys.setRightFlipper(true);
+            else
+                phys.setLeftFlipper(true);
+            for (int i = 0; i < 15; ++i)
+                phys.step(1.0 / 60.0);
+
+            PinballBall b;
+            b.id = 1;
+            b.x = rightSide ? 432.0 : 72.0;
+            b.y = 716.0;
+            b.vx = 0.0;
+            b.vy = 340.0;
+            b.inPlungerLane = false;
+            phys.mutableBalls().append(b);
+
+            const auto &fl = phys.flippers()[rightSide ? 1 : 0];
+            double prevSpd = 340.0;
+            double maxFakeAccel = 0.0;
+            double maxBladeHop = 0.0;
+            bool touchedBlade = false;
+            bool clearedTip = false;
+            for (int f = 0; f < 55; ++f) {
+                const double oldY = phys.balls().first().y;
+                phys.step(1.0 / 60.0);
+                if (phys.balls().isEmpty())
+                    break;
+                const auto &c = phys.balls().first();
+                const double spd = std::hypot(c.vx, c.vy);
+                const double dy = std::max(0.0, c.y - oldY);
+                const double maxPassive = std::sqrt(prevSpd * prevSpd + 2.0 * 1120.0 * dy) + 6.0;
+                if (spd > maxPassive)
+                    maxFakeAccel = std::max(maxFakeAccel, spd - maxPassive);
+                prevSpd = spd;
+
+                const double gap = distToFlipper(c, fl);
+                const bool overBlade = rightSide ? (c.x < 355.0 && c.x > 292.0) : (c.x > 149.0 && c.x < 212.0);
+                if (overBlade) {
+                    if (gap < 1.5)
+                        touchedBlade = true;
+                    if (touchedBlade)
+                        maxBladeHop = std::max(maxBladeHop, std::max(0.0, gap));
+                }
+                if (!rightSide && c.x > 224.0)
+                    clearedTip = true;
+                if (rightSide && c.x < 280.0)
+                    clearedTip = true;
+            }
+            QVERIFY2(touchedBlade && clearedTip && maxBladeHop < 3.5,
+                     qPrintable(QString("Fast inlane ball failed smooth flow over lifted flipper! side=%1 tip=%2 hop=%3")
+                                    .arg(rightSide).arg(clearedTip).arg(maxBladeHop)));
+            QVERIFY2(maxFakeAccel < 1.0,
+                     qPrintable(QString("Lifted flipper artificially accelerated ball! jump=%1").arg(maxFakeAccel)));
+        }
+
+        // 3. Slow inlane trickle onto a LIFTED flipper slows naturally under gravity and cradles cleanly.
+        {
             PinballPhysics phys;
             phys.setLeftFlipper(true);
             for (int i = 0; i < 15; ++i)
                 phys.step(1.0 / 60.0);
-            PinballBall b;
-            b.id = 1;
-            b.x = c.x;
-            b.y = c.y;
-            b.vx = c.vx;
-            b.vy = c.vy;
-            b.inPlungerLane = false;
-            phys.mutableBalls().append(b);
+            PinballBall slow;
+            slow.id = 2;
+            slow.x = 110.0;
+            slow.y = 828.0;
+            slow.vx = 100.0;
+            slow.vy = 80.0;
+            slow.inPlungerLane = false;
+            phys.mutableBalls().append(slow);
 
             double maxX = 0.0;
-            int cradleStoppedFrames = 0;
-            bool stoppedInCradle = false;
             for (int f = 0; f < 90; ++f) {
                 phys.step(1.0 / 60.0);
-                if (phys.balls().isEmpty())
-                    break;
-                const auto &cur = phys.balls().first();
-                maxX = std::max(maxX, cur.x);
-                if (cur.x < 180.0 && cur.y > 820.0 && std::hypot(cur.vx, cur.vy) < 65.0)
-                    cradleStoppedFrames++;
-                else
-                    cradleStoppedFrames = 0;
-                if (cradleStoppedFrames >= 8)
-                    stoppedInCradle = true;
+                if (!phys.balls().isEmpty())
+                    maxX = std::max(maxX, phys.balls().first().x);
             }
-            QVERIFY2(maxX > 224.0 && !stoppedInCradle,
-                     qPrintable(QString("%1 stopped on lifted flipper! maxX=%2 stopped=%3")
-                                    .arg(c.name).arg(maxX).arg(stoppedInCradle)));
+            QVERIFY2(maxX < 210.0, qPrintable(QString("Slow trickle overshot lifted flipper! maxX=%1").arg(maxX)));
         }
     }
 
