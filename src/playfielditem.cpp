@@ -2957,23 +2957,87 @@ void PlayfieldItem::paint(QPainter *p) {
         drawPillInsert(p, QRectF(72.0, 297.0, 40.0, 11.5), cyan, loopLit * 0.85, QStringLiteral("LOOP"));
     }
 
-    // 88 MPH Lightning Hurry-Up pulsing target beacon (alternating Cyber Ramp / Clock Lock)!
-    if (m_backend->hurryUpActive()) {
-        const double hp = 0.5 + 0.5 * std::sin(m_backend->fluxPulse() * 5.2);
-        const QPointF hPos = (m_backend->hurryUpTarget() == 0) ? QPointF(108.0, 380.0) : phys.saucerCenter();
-        withDeckAnchor(hPos, [&] {
-            QRadialGradient hg(hPos, 46.0);
-            hg.setColorAt(0.0, QColor(255, 130, 0, static_cast<int>(90 + 115 * hp)));
-            hg.setColorAt(1.0, Qt::transparent);
-            p->setBrush(hg);
-            p->setPen(Qt::NoPen);
-            p->drawEllipse(hPos, 46.0, 46.0);
-            p->setBrush(Qt::NoBrush);
-            p->setPen(QPen(QColor("#FF7A00"), 2.4));
-            p->drawEllipse(hPos, 24.0 + 7.0 * hp, 24.0 + 7.0 * hp);
-            drawPillInsert(p, QRectF(hPos.x() - 32.0, hPos.y() - 38.0, 64.0, 12.5), QColor("#FF7A00"), 0.75 + 0.25 * hp,
-                           QStringLiteral("HURRY UP"));
-        });
+    // 88 MPH Lightning Hurry-Up flush-mounted polycarbonate ring inserts built directly into the playfield wood!
+    // Both target rings (Cybertruck Ramp entrance & Clock Tower saucer) are physically embedded in the deck:
+    // smoked dark amber when unlit, blazing incandescent segmented orange acrylic when Hurry-Up activates!
+    {
+        const bool hurryOn = m_backend->hurryUpActive();
+        const int hurryTgt = m_backend->hurryUpTarget();
+        const double hp = hurryOn ? (0.55 + 0.45 * std::sin(m_backend->fluxPulse() * 5.0)) : 0.0;
+
+        auto drawTableRingInsert = [&](QPointF center, double innerR, double outerR, bool active) {
+            withDeckAnchor(center, [&] {
+                p->save();
+                const double midR = 0.5 * (innerR + outerR);
+                const double ringW = outerR - innerR;
+
+                // 1. Warm under-playfield incandescent spill onto surrounding clearcoated wood when lit.
+                if (active) {
+                    QRadialGradient spill(center, outerR * 1.65);
+                    spill.setColorAt(0.0, Qt::transparent);
+                    spill.setColorAt(innerR / (outerR * 1.65), QColor(255, 118, 0, static_cast<int>(115 * hp)));
+                    spill.setColorAt(outerR / (outerR * 1.65), QColor(255, 100, 0, static_cast<int>(85 * hp)));
+                    spill.setColorAt(1.0, Qt::transparent);
+                    p->setBrush(spill);
+                    p->setPen(Qt::NoPen);
+                    p->drawEllipse(center, outerR * 1.65, outerR * 1.65);
+                }
+
+                // 2. Recessed dark wood-cutout bezel channel matching drawCircleInsert & drawPillInsert.
+                p->setBrush(Qt::NoBrush);
+                p->setPen(QPen(QColor("#05070b"), ringW + 3.2));
+                p->drawEllipse(center, midR, midR);
+
+                // 3. Translucent frosted amber polycarbonate ring lens (smoked unlit vs blazing filament lit).
+                if (active) {
+                    QRadialGradient ringGrad(center, outerR);
+                    const double stopIn = qBound(0.0, innerR / outerR, 0.95);
+                    const double stopMid = qBound(stopIn + 0.02, midR / outerR, 0.98);
+                    ringGrad.setColorAt(stopIn, QColor(215, 78, 0, 235));
+                    ringGrad.setColorAt(stopMid, QColor(255, static_cast<int>(170 + 65 * hp), static_cast<int>(55 + 95 * hp), 250));
+                    ringGrad.setColorAt(1.0, QColor(195, 68, 0, 235));
+                    p->setPen(QPen(QBrush(ringGrad), ringW));
+                } else {
+                    p->setPen(QPen(QColor(46, 26, 12, 205), ringW));
+                }
+                p->drawEllipse(center, midR, midR);
+
+                // 4. Subtle radial polycarbonate lens ribs (8 physical acrylic segments around the collar).
+                p->setPen(QPen(QColor(10, 12, 18, active ? 130 : 185), 1.25));
+                for (int i = 0; i < 8; ++i) {
+                    const double a = (i * 45.0 + 22.5) * M_PI / 180.0;
+                    p->drawLine(QPointF(center.x() + std::cos(a) * (innerR - 0.5),
+                                        center.y() + std::sin(a) * (innerR - 0.5)),
+                                QPointF(center.x() + std::cos(a) * (outerR + 0.5),
+                                        center.y() + std::sin(a) * (outerR + 0.5)));
+                }
+
+                // 5. Crisp machined inner & outer seam bevel + clearcoat specular arc along the top rim.
+                p->setPen(QPen(active ? QColor(255, 225, 165, static_cast<int>(130 + 90 * hp))
+                                      : QColor(125, 78, 36, 95), 0.9));
+                p->drawEllipse(center, outerR - 0.5, outerR - 0.5);
+                p->drawEllipse(center, innerR + 0.5, innerR + 0.5);
+
+                p->setPen(QPen(QColor(255, 255, 255, active ? static_cast<int>(95 + 70 * hp) : 34),
+                               1.3, Qt::SolidLine, Qt::RoundCap));
+                p->drawArc(QRectF(center.x() - midR, center.y() - midR, midR * 2.0, midR * 2.0),
+                           40 * 16, 100 * 16);
+
+                if (active) {
+                    const QPointF pillPos = (hurryTgt == 1)
+                                                ? QPointF(center.x() + 12.0, center.y() - outerR - 14.0)
+                                                : QPointF(center.x() + 48.0, center.y() - 6.0);
+                    drawPillInsert(p, QRectF(pillPos.x() - 32.0, pillPos.y() - 6.25, 64.0, 12.5),
+                                   QColor("#FF7A00"), 0.72 + 0.28 * hp, QStringLiteral("HURRY UP"));
+                }
+                p->restore();
+            });
+        };
+
+        // Flush ring around Clock Tower saucer + flush ring at Cybertruck Ramp mouth.
+        drawTableRingInsert(phys.saucerCenter(), phys.saucerRadius() + 1.5, phys.saucerRadius() + 7.5,
+                            hurryOn && hurryTgt == 1);
+        drawTableRingInsert({108.0, 380.0}, 19.5, 25.5, hurryOn && hurryTgt == 0);
     }
 
     // Top F-L-X Rollover backlit jewel lens inserts!
@@ -3008,9 +3072,9 @@ void PlayfieldItem::paint(QPainter *p) {
             p->drawLine(sc, QPointF(sc.x() - 7.0, sc.y() - 5.0));
             p->drawLine(sc, QPointF(sc.x() + 4.0, sc.y() - 10.0));
 
-            drawPillInsert(p, QRectF(sc.x() - 32.0, sc.y() + sr + 4.0, 64.0, 14.0),
+            drawPillInsert(p, QRectF(sc.x() - 32.0, sc.y() + sr + 6.0, 64.0, 14.0),
                            urgent ? cyan : accent, urgent ? (0.5 + 0.5 * pulse) : (0.28 + phys.saucerGlow() * 0.7),
-                           m_backend->superJackpotLit() ? QStringLiteral("SUPER JP") : QStringLiteral("LOCK"));
+                           m_backend->superJackpotLit() ? QStringLiteral("SUPER JP") : QStringLiteral("CLOCK"));
         });
     }
 

@@ -22,10 +22,10 @@ void DmdDisplayItem::updateTextureBudget() {
     const double dpr = window() ? window()->effectiveDevicePixelRatio() : 1.0;
     const int physW = std::max(1, static_cast<int>(std::round(width() * dpr)));
     const int physH = std::max(1, static_cast<int>(std::round(height() * dpr)));
-    // Cap DMD software backing texture to crisp arcade HD (<= 960x160) so 4K HiDPI
-    // portrait monitors never waste CPU rasterizing oversized dot-matrix masks!
-    constexpr int MaxDmdW = 960;
-    constexpr int MaxDmdH = 160;
+    // Cap DMD software backing texture to crisp arcade HD (<= 1280x240) so large
+    // briefing fonts stay razor-sharp while 4K portrait never wastes CPU!
+    constexpr int MaxDmdW = 1280;
+    constexpr int MaxDmdH = 240;
     const double shrink = std::min(1.0, std::min(static_cast<double>(MaxDmdW) / physW,
                                                  static_cast<double>(MaxDmdH) / physH));
     const QSize target(std::max(1, static_cast<int>(std::round(physW * shrink))),
@@ -98,11 +98,12 @@ void DmdDisplayItem::ensureDotMask(int w, int h) {
     m_dotMask.fill(Qt::transparent);
 
     QPainter mp(&m_dotMask);
-    // Subtle dark pixel-gap scanlines & vertical dot dividers (3px pitch).
-    mp.setPen(QColor(5, 7, 12, 138));
+    // Subtle dark pixel-gap scanlines & vertical dot dividers (3px pitch) — gentle enough
+    // that large briefing text stays razor-sharp and easy to read!
+    mp.setPen(QColor(5, 7, 12, 82));
     for (int y = 0; y < h; y += 3)
         mp.drawLine(0, y, w, y);
-    mp.setPen(QColor(5, 7, 12, 92));
+    mp.setPen(QColor(5, 7, 12, 54));
     for (int x = 0; x < w; x += 3)
         mp.drawLine(x, 0, x, h);
 
@@ -823,81 +824,108 @@ void DmdDisplayItem::drawScientistBriefing(QPainter *p, const QRectF &r, const Q
     p->setPen(eraCol.lighter(125));
     p->drawText(eraBox, Qt::AlignCenter, QString("ERA %1").arg(m_backend->timeEra()));
 
-    // 2. Right Animated Story Monitor (live chapter cutscene right inside Doc's Lab!).
-    const bool showMonitor = r.width() >= 420.0;
-    const double monW = showMonitor ? qBound(104.0, r.width() * 0.22, 134.0) : 0.0;
+    // 2. Right Animated Story Monitor (only shown when wide enough to keep center text spacious!).
+    const bool showMonitor = r.width() >= 540.0;
+    const double monW = showMonitor ? qBound(96.0, r.width() * 0.18, 122.0) : 0.0;
     if (showMonitor) {
         const QRectF monBox(r.right() - monW - 5.0, r.top() + 5.0, monW, r.height() - 10.0);
         drawLabStoryMonitor(p, monBox, m_backend->storyChapter(), animT, amber, cyan);
     }
 
-    // 3. Center Story Briefing & Lab Reward Readout + Flipper Resume Bar!
-    const double textRight = showMonitor ? (r.right() - monW - 11.0) : (r.right() - 7.0);
-    const QRectF textArea(frame.right() + 7.0, r.top() + 4.0, std::max(120.0, textRight - frame.right() - 7.0), r.height() - 8.0);
+    // 3. Center Story Briefing & Lab Reward Readout + Flipper Choice Bar — scaled generously
+    //    for effortless readability at a glance on both landscape and rotated portrait screens!
+    const double textRight = showMonitor ? (r.right() - monW - 12.0) : (r.right() - 8.0);
+    const QRectF textArea(frame.right() + 9.0, r.top() + 4.0, std::max(140.0, textRight - frame.right() - 9.0), r.height() - 8.0);
+    const double H = textArea.height();
+
+    const int titlePx  = qBound(11, static_cast<int>(std::round(H * 0.125)), 16);
+    const int rewardPx = qBound(10, static_cast<int>(std::round(H * 0.112)), 14);
+    const int bodyPx   = qBound(13, static_cast<int>(std::round(H * 0.155)), 19);
+    const int tipPx    = qBound(12, static_cast<int>(std::round(H * 0.140)), 17);
+    const int choicePx = qBound(11, static_cast<int>(std::round(H * 0.118)), 15);
+
+    const double headerH = std::max(16.0, H * 0.19);
+    const double choiceH = std::max(18.0, H * 0.21);
+    const double midTop = textArea.top() + headerH + 2.0;
+    const double midH = std::max(34.0, H - headerH - choiceH - 5.0);
+    const double line1H = midH * 0.52;
+    const double line2H = midH - line1H;
 
     // Header row: Chapter/Era title on left + glowing Lab Bonus/Perk pill on right!
-    QFont titleF("monospace");
-    titleF.setPixelSize(10);
+    QFont titleF("sans-serif");
+    titleF.setPixelSize(titlePx);
     titleF.setBold(true);
     p->setFont(titleF);
     p->setPen(amber);
     const QString rewardStr = m_backend->scientistBriefingReward();
-    const double titleW = rewardStr.isEmpty() ? textArea.width() : textArea.width() * 0.48;
-    p->drawText(QRectF(textArea.left(), textArea.top(), titleW, 14.0),
+    const double titleW = rewardStr.isEmpty() ? textArea.width() : textArea.width() * 0.46;
+    p->drawText(QRectF(textArea.left(), textArea.top(), titleW, headerH),
                 Qt::AlignLeft | Qt::AlignVCenter, m_backend->scientistBriefingTitle());
 
     if (!rewardStr.isEmpty()) {
-        const QRectF rewBox(textArea.left() + titleW + 2.0, textArea.top(), textArea.width() - titleW - 2.0, 14.0);
-        p->setBrush(QColor(56, 255, 138, 36));
-        p->setPen(QPen(QColor("#38FF8A"), 1.0));
-        p->drawRoundedRect(rewBox, 2.5, 2.5);
-        QFont rewF("monospace");
-        rewF.setPixelSize(8);
+        const QRectF rewBox(textArea.left() + titleW + 4.0, textArea.top(), textArea.width() - titleW - 4.0, headerH);
+        p->setBrush(QColor(56, 255, 138, 42));
+        p->setPen(QPen(QColor("#38FF8A"), 1.2));
+        p->drawRoundedRect(rewBox, 3.0, 3.0);
+        QFont rewF("sans-serif");
+        rewF.setPixelSize(rewardPx);
         rewF.setBold(true);
         p->setFont(rewF);
-        p->setPen(QColor("#8BFFBA"));
-        p->drawText(rewBox.adjusted(3.0, 0.0, -3.0, 0.0), Qt::AlignCenter, rewardStr);
+        p->setPen(QColor("#9EFFC7"));
+        p->drawText(rewBox.adjusted(4.0, 0.0, -4.0, 0.0), Qt::AlignCenter, rewardStr);
     }
 
-    // Story narrative beat (Line 1).
-    QFont bodyF("monospace");
-    bodyF.setPixelSize(10);
-    bodyF.setBold(true);
+    // Story narrative beat (Line 1 — large crisp white sans-serif bold, auto-fit to prevent vertical crowding).
+    const QString line1Text = m_backend->scientistBriefingLine1();
+    const QString line2Text = m_backend->scientistBriefingLine2();
+    auto fitFont = [&](int startPx, int minPx, const QString &text, double maxW, double maxH) {
+        QFont f("sans-serif");
+        f.setBold(true);
+        for (int px = startPx; px >= minPx; --px) {
+            f.setPixelSize(px);
+            const QRectF br = QFontMetricsF(f).boundingRect(QRectF(0.0, 0.0, maxW, maxH * 2.0),
+                                                            Qt::AlignLeft | Qt::TextWordWrap, text);
+            if (br.height() <= maxH - 2.0)
+                return f;
+        }
+        f.setPixelSize(minPx);
+        return f;
+    };
+
+    const QFont bodyF = fitFont(bodyPx, 11, line1Text, textArea.width(), line1H);
     p->setFont(bodyF);
     p->setPen(QColor("#ffffff"));
-    p->drawText(QRectF(textArea.left(), textArea.top() + 16.0, textArea.width(), 22.0),
-                Qt::AlignLeft | Qt::AlignVCenter | Qt::TextWordWrap, m_backend->scientistBriefingLine1());
+    p->drawText(QRectF(textArea.left(), midTop, textArea.width(), line1H - 1.0),
+                Qt::AlignLeft | Qt::AlignVCenter | Qt::TextWordWrap, line1Text);
 
-    // Actionable shot / year-change tip (Line 2).
-    QFont tipF("monospace");
-    tipF.setPixelSize(9);
-    tipF.setBold(true);
+    // Actionable shot / year-change tip (Line 2 — large bright cyan sans-serif bold).
+    const QFont tipF = fitFont(tipPx, 10, line2Text, textArea.width(), line2H);
     p->setFont(tipF);
-    p->setPen(cyan);
-    p->drawText(QRectF(textArea.left(), textArea.top() + 39.0, textArea.width(), 19.0),
-                Qt::AlignLeft | Qt::AlignVCenter | Qt::TextWordWrap, m_backend->scientistBriefingLine2());
+    p->setPen(cyan.lighter(115));
+    p->drawText(QRectF(textArea.left(), midTop + line1H + 1.0, textArea.width(), line2H - 1.0),
+                Qt::AlignLeft | Qt::AlignVCenter | Qt::TextWordWrap, line2Text);
 
     // Interactive Two-Flipper Choice Bar (Left Flipper = Safe Perk, Right Flipper = Tactical Boost!).
-    const double gap = 5.0;
+    const double gap = 6.0;
     const double halfW = (textArea.width() - gap) * 0.5;
-    const QRectF leftChoice(textArea.left(), textArea.bottom() - 15.0, halfW, 15.0);
-    const QRectF rightChoice(leftChoice.right() + gap, textArea.bottom() - 15.0, halfW, 15.0);
+    const QRectF leftChoice(textArea.left(), textArea.bottom() - choiceH, halfW, choiceH);
+    const QRectF rightChoice(leftChoice.right() + gap, textArea.bottom() - choiceH, halfW, choiceH);
 
-    QFont choiceF("monospace");
-    choiceF.setPixelSize(8);
+    QFont choiceF("sans-serif");
+    choiceF.setPixelSize(choicePx);
     choiceF.setBold(true);
     p->setFont(choiceF);
 
-    p->setBrush(QColor(amber.red(), amber.green(), amber.blue(), static_cast<int>(28 + 36 * pulse)));
-    p->setPen(QPen(amber, 1.1));
-    p->drawRoundedRect(leftChoice, 3.0, 3.0);
-    p->setPen(pulse > 0.45 ? QColor("#ffffff") : amber);
+    p->setBrush(QColor(amber.red(), amber.green(), amber.blue(), static_cast<int>(36 + 38 * pulse)));
+    p->setPen(QPen(amber, 1.3));
+    p->drawRoundedRect(leftChoice, 3.5, 3.5);
+    p->setPen(pulse > 0.45 ? QColor("#ffffff") : amber.lighter(120));
     p->drawText(leftChoice, Qt::AlignCenter, QStringLiteral("◀ L: KICKBACK / +1X"));
 
-    p->setBrush(QColor(cyan.red(), cyan.green(), cyan.blue(), static_cast<int>(28 + 36 * (1.0 - pulse))));
-    p->setPen(QPen(cyan, 1.1));
-    p->drawRoundedRect(rightChoice, 3.0, 3.0);
-    p->setPen(pulse <= 0.45 ? QColor("#ffffff") : cyan);
+    p->setBrush(QColor(cyan.red(), cyan.green(), cyan.blue(), static_cast<int>(36 + 38 * (1.0 - pulse))));
+    p->setPen(QPen(cyan, 1.3));
+    p->drawRoundedRect(rightChoice, 3.5, 3.5);
+    p->setPen(pulse <= 0.45 ? QColor("#ffffff") : cyan.lighter(120));
     p->drawText(rightChoice, Qt::AlignCenter, QStringLiteral("R: HURRY-UP / SPOT ▶"));
 
     p->restore();

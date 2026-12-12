@@ -204,7 +204,7 @@ ApplicationWindow {
             // Classic 1990s Williams/Stern Arcade Speaker Panel & ColorDMD Display
             Rectangle {
                 Layout.fillWidth: true
-                implicitHeight: 112
+                implicitHeight: Math.round(Math.max(126, Math.min(168, win.height * 0.125)))
                 radius: theme.radius
                 border.color: Qt.rgba(Qt.color(theme.accent).r, Qt.color(theme.accent).g, Qt.color(theme.accent).b, 0.55)
                 border.width: 1.5
