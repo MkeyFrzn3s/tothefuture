@@ -387,11 +387,10 @@ void Backend::setLeftFlipper(bool pressed) {
             m_audio.playSfx(pressed ? SoundEffect::FlipperUp : SoundEffect::FlipperDown, pressed ? 0.72f : 0.35f, 0.98f);
     }
     m_physics.setLeftFlipper(pressed);
-    if (pressed) {
-        // Zero-wait flipper response: advance physics immediately on press so the blade
-        // begins swinging on the very next compositor frame instead of waiting for m_loopTimer!
+    if (pressed && m_frameClock.elapsed() >= 2) {
+        // Zero-wait flipper response without triggering back-to-back micro-stutters on rapid taps.
         const double elapsed = static_cast<double>(m_frameClock.restart()) / 1000.0;
-        stepSimulation(std::max(0.002, elapsed));
+        stepSimulation(elapsed);
     }
 }
 
@@ -407,9 +406,9 @@ void Backend::setRightFlipper(bool pressed) {
             m_audio.playSfx(pressed ? SoundEffect::FlipperUp : SoundEffect::FlipperDown, pressed ? 0.75f : 0.35f, 1.04f);
     }
     m_physics.setRightFlipper(pressed);
-    if (pressed) {
+    if (pressed && m_frameClock.elapsed() >= 2) {
         const double elapsed = static_cast<double>(m_frameClock.restart()) / 1000.0;
-        stepSimulation(std::max(0.002, elapsed));
+        stepSimulation(elapsed);
     }
 }
 

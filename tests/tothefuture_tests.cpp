@@ -843,6 +843,85 @@ private slots:
             QVERIFY2(maxRollDist > 35.0,
                      qPrintable(QString("Slow ball failed to roll smoothly along flipper: rollDist=%1px").arg(maxRollDist)));
         }
+
+        // 3. High-speed inlane ball hitting an already-lifted flipper must carry with heavy steel
+        //    inertia up and off the raised blade instead of dead-stopping in the cradle!
+        {
+            PinballPhysics phys;
+            phys.setLeftFlipper(true);
+            for (int i = 0; i < 15; ++i)
+                phys.step(1.0 / 60.0);
+
+            PinballBall fastInlane;
+            fastInlane.id = 3;
+            fastInlane.x = 72.0;
+            fastInlane.y = 740.0;
+            fastInlane.vx = 0.0;
+            fastInlane.vy = 560.0;
+            fastInlane.inPlungerLane = false;
+            phys.mutableBalls().append(fastInlane);
+
+            double maxX = 0.0;
+            double minYAfterHit = 1000.0;
+            bool reachedFlipper = false;
+            for (int i = 0; i < 90; ++i) {
+                phys.step(1.0 / 60.0);
+                if (phys.balls().isEmpty())
+                    break;
+                const auto &cur = phys.balls().first();
+                if (cur.x > 130.0 && cur.y > 830.0)
+                    reachedFlipper = true;
+                if (reachedFlipper) {
+                    maxX = std::max(maxX, cur.x);
+                    minYAfterHit = std::min(minYAfterHit, cur.y);
+                }
+            }
+            QVERIFY2(reachedFlipper && maxX > 205.0,
+                     qPrintable(QString("High-speed inlane ball dead-stopped on lifted flipper! maxX=%1 minY=%2")
+                                    .arg(maxX).arg(minYAfterHit)));
+        }
+    }
+
+    void rampsDoNotVacuumSuckSlowOrGlancingBalls() {
+        // Slow glancing ball near the right WARP ramp mouth must NOT get vacuum-sucked onto the ramp.
+        {
+            PinballPhysics phys;
+            PinballBall b;
+            b.id = 1;
+            b.x = 434.0;
+            b.y = 374.0;
+            b.vx = 85.0;
+            b.vy = -175.0;
+            b.inPlungerLane = false;
+            phys.mutableBalls().append(b);
+            bool sucked = false;
+            for (int i = 0; i < 20; ++i) {
+                for (const auto &ev : phys.step(1.0 / 60.0))
+                    if (ev.type == PhysicsEventType::TimePortalRampShot)
+                        sucked = true;
+            }
+            QVERIFY2(!sucked, "WARP ramp vacuum-sucked a slow glancing ball!");
+        }
+
+        // Slow stray ball near the Cybertruck Ramp mouth must NOT get vacuum-sucked onto the ramp.
+        {
+            PinballPhysics phys;
+            PinballBall b;
+            b.id = 2;
+            b.x = 112.0;
+            b.y = 378.0;
+            b.vx = -120.0;
+            b.vy = 40.0;
+            b.inPlungerLane = false;
+            phys.mutableBalls().append(b);
+            bool sucked = false;
+            for (int i = 0; i < 20; ++i) {
+                for (const auto &ev : phys.step(1.0 / 60.0))
+                    if (ev.type == PhysicsEventType::CybertruckRampShot)
+                        sucked = true;
+            }
+            QVERIFY2(!sucked, "Cybertruck ramp vacuum-sucked a slow stray ball!");
+        }
     }
 
     void physicsUpperBumperMayhemStaysLively() {

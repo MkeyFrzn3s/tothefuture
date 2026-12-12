@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QColor>
+#include <QElapsedTimer>
 #include <QImage>
 #include <QQuickPaintedItem>
 
@@ -42,6 +43,9 @@ private:
     void updateTextureBudget();
     void ensureStaticCache(int pixelW, int pixelH, double scaleX, double scaleY, double offsetX, double offsetY,
                            const QColor &accent, const QColor &cyan, const QString &era, bool view3D);
+    void paintDeckLedsLayer(QPainter *p, double scaleX, double scaleY, double offsetX, double offsetY,
+                            const QColor &accent, const QColor &cyan, bool view3D) const;
+    quint64 computeDeckStateHash() const;
     void drawFlipper3D(QPainter *p, const struct Flipper &f, const QColor &accent) const;
     void drawSlingshotFlash3D(QPainter *p, QPointF p0, QPointF p1, QPointF p2,
                               const QColor &accent, double flash) const;
@@ -96,8 +100,14 @@ private:
     //   m_portalRampGlowCache = tightly cropped glowing Time Portal Ramp highlight (blitted with opacity = portalRampGlow)
     //   m_overlayLeft/Right/Bottom = tight edge strips for 3D chrome rails & front lockbar (skips 80% empty center!)
     QImage m_staticCache;
-    QImage m_rampsCache;
-    QPoint m_rampsOffset;
+    QImage m_deckComposedCache;
+    quint64 m_deckStateHash = 0;
+    QElapsedTimer m_deckLedTimer;
+    bool m_paintQueued = false;
+    QImage m_leftRampCache;
+    QPoint m_leftRampOffset;
+    QImage m_rightRampCache;
+    QPoint m_rightRampOffset;
     QImage m_cyberRampGlowCache;
     QPoint m_cyberRampGlowOffset;
     QImage m_portalRampGlowCache;

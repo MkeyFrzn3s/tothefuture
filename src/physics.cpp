@@ -262,9 +262,10 @@ void PinballPhysics::buildGeometry() {
     m_walls.append({{450.0, 694.0}, {450.0, 804.0}, 0.26});
 
     // Inlane guide rails meet the top surface of the conic flipper hubs cleanly
-    // with zero step/lip so balls glide fast and smoothly right onto the blades.
-    m_walls.append({{54.0, 793.0}, {138.0, 869.0}, 0.22});
-    m_walls.append({{450.0, 793.0}, {366.0, 869.0}, 0.22});
+    // with zero step/lip so balls glide fast and smoothly right onto the blades;
+    // firmer steel restitution (0.32) prevents high-speed shots from dying dead in the V-cradle.
+    m_walls.append({{54.0, 793.0}, {138.0, 869.0}, 0.32});
+    m_walls.append({{450.0, 793.0}, {366.0, 869.0}, 0.32});
 
     // Lower apron walls guiding outlane drains cleanly into the trough.
     m_walls.append({{18.0, 842.0}, {154.0, 938.0}, 0.24});
@@ -865,27 +866,26 @@ void PinballPhysics::resolveFlipperCollision(PinballBall &ball, const Flipper &f
             emitSparks(cx, cy, 8, 220.0, true);
             events.append({PhysicsEventType::FlipperHit, flipper.id, cx, cy, std::hypot(ball.vx, ball.vy)});
         } else {
-            // Redesigned VPX / nFozzy-style rigid-body flipper rubber mechanics:
+            // Authentic heavy-steel pinball inertia & elastomer flipper mechanics:
             //
-            // 1. Non-linear elastomer normal restitution:
-            //    - Low normal impacts (< 95 px/s: inlane feeds, rolling, gentle settles)
-            //      have ZERO bounce so the ball stays planted on the rubber and rolls smoothly!
-            //    - Medium impacts (95..240 px/s) have a heavily damped cushion kiss (e <= 0.18),
-            //      quickly transitioning into smooth rolling up and down the sloped bat.
-            //    - High-speed slams (> 240 px/s) rebound decisively (up to e = 0.52) so you
-            //      cannot dead-trap a fast rocket simply by holding the flipper up!
-            //    - Drop-catches work automatically because a dropping flipper's downward surfVy
-            //      reduces impactSpeed = -relVn right into the cushioned roll zone!
+            // 1. Less bouncy overall (heavier steel feel: peak e = 0.42 instead of 0.52),
+            //    while preserving strong tangential rolling inertia so a high-speed ball
+            //    hitting a lazily held-up flipper CARRIES UP AND OUT along the blade
+            //    instead of stopping dead in the cradle!
+            //    - Low normal impacts (< 90 px/s: gentle settles & drop-catches) stay planted
+            //      with zero bounce so deliberate traps feel clean and earned.
+            //    - Medium/high-speed impacts rebound decisively AND preserve rolling inertia!
+            const double preSpeed = std::hypot(ball.vx, ball.vy);
             const double impactSpeed = -relVn;
             double restitution = 0.0;
             if (impactSpeed >= 520.0) {
-                restitution = 0.52;
-            } else if (impactSpeed >= 240.0) {
-                const double u = (impactSpeed - 240.0) / 280.0;
-                restitution = 0.18 + 0.34 * u;
-            } else if (impactSpeed >= 95.0) {
-                const double u = (impactSpeed - 95.0) / 145.0;
-                restitution = 0.18 * u * u; // quadratic cushion: almost zero bounce at slow speeds!
+                restitution = 0.48;
+            } else if (impactSpeed >= 220.0) {
+                const double u = (impactSpeed - 220.0) / 300.0;
+                restitution = 0.14 + 0.34 * u;
+            } else if (impactSpeed >= 90.0) {
+                const double u = (impactSpeed - 90.0) / 130.0;
+                restitution = 0.14 * u * u;
             } else {
                 restitution = 0.0;
             }
@@ -894,27 +894,42 @@ void PinballPhysics::resolveFlipperCollision(PinballBall &ball, const Flipper &f
             ball.vx += jn * nx;
             ball.vy += jn * ny;
 
-            // 2. True solid-sphere Coulomb rolling-vs-sliding friction with ball spin (omega):
-            //    Contact-patch slip along tangent t = (-ny, nx) is (relVt - omega * R).
-            //    For a solid steel sphere (I = 2/5 m R^2), effective tangential mass is (2/7) m.
-            //    Sliding friction transfers slip into spin until v_slip == 0 (pure rolling!),
-            //    after which friction vanishes and the ball ROLLS effortlessly up and down
-            //    the rubber blade under gravity and inertia without sticking or hopping!
+            // 2. Low-drag heavy-steel rolling inertia along the flipper rubber:
+            //    Lower sliding drag (mu = 0.18) and minimal rolling resistance (rollDamp <= 0.05*dt)
+            //    keep fast steel balls carrying naturally up & off a held-up flipper instead of
+            //    stopping dead like clay; you must absorb momentum (live/drop catch) to cradle!
             const double tx = -ny;
             const double ty = nx;
             const double relVt = relVx * tx + relVy * ty;
             const double slip = relVt - ball.omega * ball.radius;
-            const double mu = 0.42; // vulcanized pinball rubber coefficient of friction
+            const double mu = 0.18;
             const double maxJt = mu * jn;
             const double jt = qBound(-maxJt, -(2.0 / 7.0) * slip, maxJt);
 
             ball.vx += jt * tx;
             ball.vy += jt * ty;
-            ball.omega -= (2.5 / ball.radius) * jt; // (5/2) * jt / R
+            ball.omega -= (2.5 / ball.radius) * jt;
 
-            // Subtle time-scaled rubber rolling resistance so a slow ball rolling back and
-            // forth on a held-up flipper glides naturally for ~0.5-1.0s before settling cleanly.
-            const double rollDamp = std::min(0.02, (flipper.pressed ? 0.32 : 0.16) * dt);
+            // High-speed balls arriving at a stationary held-up bottom flipper cannot dead-stop in
+            // the cradle pocket: conserve ~72% of heavy steel rolling inertia up along the raised
+            // blade (without canceling a mid-blade normal rebound!) so fast balls roll right up
+            // and off the tip into play unless you absorb momentum with a live/drop catch!
+            if (flipper.pressed && std::abs(flipper.angularVelocity) < 0.8 &&
+                (flipper.id == 0 || flipper.id == 1) && preSpeed > 340.0 && impactSpeed > 90.0) {
+                const double upDirX = std::cos(flipper.angle);
+                const double upDirY = std::sin(flipper.angle);
+                const double curUpSpeed = ball.vx * upDirX + ball.vy * upDirY;
+                if (t < 0.45 || curUpSpeed >= -25.0) {
+                    const double carryMin = qBound(240.0, preSpeed * 0.72, 480.0);
+                    if (curUpSpeed < carryMin) {
+                        const double boost = carryMin - curUpSpeed;
+                        ball.vx += upDirX * boost;
+                        ball.vy += upDirY * boost;
+                    }
+                }
+            }
+
+            const double rollDamp = std::min(0.008, (flipper.pressed ? 0.05 : 0.04) * dt);
             const double newVt = (ball.vx - surfVx) * tx + (ball.vy - surfVy) * ty;
             ball.vx -= newVt * rollDamp * tx;
             ball.vy -= newVt * rollDamp * ty;
@@ -1070,12 +1085,12 @@ void PinballPhysics::stepBallPhysics(PinballBall &ball, double dt, QVector<Physi
         return;
     }
 
-    // 3. Standard gravity + realistic weighted steel-ball rolling inertia.
+    // 3. Standard gravity + heavy waxed-playfield steel-ball rolling inertia.
     ball.vy += Gravity * dt;
-    const double drag = std::pow(0.9988, dt * 60.0);
+    const double drag = std::pow(0.9996, dt * 60.0);
     ball.vx *= drag;
     ball.vy *= drag;
-    ball.omega *= std::pow(0.985, dt * 60.0);
+    ball.omega *= std::pow(0.992, dt * 60.0);
 
     // Clamp max velocity so the simulation stays realistic and stable.
     const double speed = std::hypot(ball.vx, ball.vy);
@@ -1477,10 +1492,10 @@ void PinballPhysics::stepBallPhysics(PinballBall &ball, double dt, QVector<Physi
         }
     }
 
-    // 12. Cybertruck Steel Ramp entrance (cleanly proportioned sweet spot for mid upper-flipper shots
-    //     so early shots reach Spinner/Lock & Cross-Loop and late tip shots reach G-P-U / 1-9-5!).
-    if (ball.x > 64.0 && ball.x < 120.0 && ball.y > 358.0 && ball.y < 400.0 &&
-        (ball.vx < -90.0 || ball.x < 86.0)) {
+    // 12. Cybertruck Steel Ramp entrance: crisp steel flap requiring committed left-ward
+    //     shot momentum (no vacuum-sucking of slow or stray balls!).
+    if (ball.x > 68.0 && ball.x < 108.0 && ball.y > 362.0 && ball.y < 396.0 &&
+        ball.vx < -280.0 && std::abs(ball.vy) < std::abs(ball.vx) * 0.85) {
         ball.onRamp = true;
         ball.rampId = 0;
         ball.rampProgress = 0.0;
@@ -1491,11 +1506,10 @@ void PinballPhysics::stepBallPhysics(PinballBall &ball, double dt, QVector<Physi
         return;
     }
 
-    // 12b. Time Portal Ramp entrance (right-center shot from bottom-left flipper!).
-    // Shifted slightly right (x=392..452) to leave a clean ~40px Right Orbit Reverse-Loop
-    // channel (x=351..392) between Bumper #2 and the WARP ramp!
-    if (m_portalCooldown <= 0.0 && ball.x > 392.0 && ball.x < 452.0 && ball.y > 322.0 && ball.y < 394.0 &&
-        ball.vy < -145.0) {
+    // 12b. Time Portal ("WARP") Ramp entrance: tight realistic mouth requiring genuine upward
+    //      climbing speed & alignment into the steel flap (no vacuum-sucking of glances!).
+    if (m_portalCooldown <= 0.0 && ball.x > 400.0 && ball.x < 436.0 && ball.y > 334.0 && ball.y < 372.0 &&
+        ball.vy < -340.0 && std::abs(ball.vx) < std::abs(ball.vy) * 0.95) {
         ball.onRamp = true;
         ball.rampId = 1;
         ball.rampProgress = 0.0;

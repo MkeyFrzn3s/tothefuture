@@ -113,10 +113,10 @@ void PlayfieldItem::updateTextureBudget() {
     const double dpr = window() ? window()->effectiveDevicePixelRatio() : 1.0;
     const int physW = std::max(1, static_cast<int>(std::round(width() * dpr)));
     const int physH = std::max(1, static_cast<int>(std::round(height() * dpr)));
-    // Cap software backing texture height at crisp HD+ (1440px) so rotated 4K portrait
-    // monitors never rasterize & upload 7.8M pixels on the CPU; Qt Quick's GPU compositor
+    // Cap software backing texture height at crisp HD (1200px) so rotated 4K portrait
+    // monitors never stall CPU/PCIe uploading 7.8M pixels; Qt Quick's GPU compositor
     // scales smoothly to native panel resolution in <0.05ms!
-    constexpr int MaxTexHeight = 1440;
+    constexpr int MaxTexHeight = 1200;
     const double shrink = (physH > MaxTexHeight) ? (static_cast<double>(MaxTexHeight) / physH) : 1.0;
     const QSize target(std::max(1, static_cast<int>(std::round(physW * shrink))),
                        std::max(1, static_cast<int>(std::round(physH * shrink))));
@@ -148,13 +148,23 @@ void PlayfieldItem::setBackendObject(QObject *obj) {
         disconnect(m_backend, nullptr, this, nullptr);
     m_backend = next;
     if (m_backend) {
-        connect(m_backend, &Backend::frameUpdated, this, [this] { update(); });
+        // Coalesce 120 Hz physics ticks into at most one pending paint per compositor VSync
+        // so the GUI thread never contends with Qt Quick's render thread!
+        connect(m_backend, &Backend::frameUpdated, this, [this] {
+            if (!m_paintQueued) {
+                m_paintQueued = true;
+                update();
+            }
+        });
         connect(m_backend, &Backend::viewChanged, this, [this] {
             m_staticCache = QImage();
+            m_deckComposedCache = QImage();
+            m_paintQueued = true;
             update();
         });
     }
     m_staticCache = QImage();
+    m_deckComposedCache = QImage();
     emit backendChanged();
     update();
 }
@@ -1972,8 +1982,11 @@ void PlayfieldItem::ensureStaticCache(int pixelW, int pixelH, double scaleX, dou
 
     m_staticCache = QImage(targetSize, QImage::Format_ARGB32_Premultiplied);
     m_staticCache.fill(QColor("#090b10"));
-    QImage fullRamps(targetSize, QImage::Format_ARGB32_Premultiplied);
-    fullRamps.fill(Qt::transparent);
+    m_deckComposedCache = QImage();
+    QImage fullLeftRamp(targetSize, QImage::Format_ARGB32_Premultiplied);
+    fullLeftRamp.fill(Qt::transparent);
+    QImage fullRightRamp(targetSize, QImage::Format_ARGB32_Premultiplied);
+    fullRightRamp.fill(Qt::transparent);
     QImage fullCyberGlow(targetSize, QImage::Format_ARGB32_Premultiplied);
     fullCyberGlow.fill(Qt::transparent);
     QImage fullPortalGlow(targetSize, QImage::Format_ARGB32_Premultiplied);
@@ -1990,11 +2003,17 @@ void PlayfieldItem::ensureStaticCache(int pixelW, int pixelH, double scaleX, dou
     cp.translate(offsetX, offsetY);
     cp.scale(scaleX, scaleY);
 
-    QPainter rp(&fullRamps);
-    rp.setRenderHint(QPainter::Antialiasing, true);
-    rp.setRenderHint(QPainter::SmoothPixmapTransform, true);
-    rp.translate(offsetX, offsetY);
-    rp.scale(scaleX, scaleY);
+    QPainter lrp(&fullLeftRamp);
+    lrp.setRenderHint(QPainter::Antialiasing, true);
+    lrp.setRenderHint(QPainter::SmoothPixmapTransform, true);
+    lrp.translate(offsetX, offsetY);
+    lrp.scale(scaleX, scaleY);
+
+    QPainter rrp(&fullRightRamp);
+    rrp.setRenderHint(QPainter::Antialiasing, true);
+    rrp.setRenderHint(QPainter::SmoothPixmapTransform, true);
+    rrp.translate(offsetX, offsetY);
+    rrp.scale(scaleX, scaleY);
 
     QPainter op(&m_overlayCache);
     op.setRenderHint(QPainter::Antialiasing, true);
@@ -2091,9 +2110,9 @@ void PlayfieldItem::ensureStaticCache(int pixelW, int pixelH, double scaleX, dou
         if (m_backend) {
             const auto &phys = m_backend->physics();
             m_rampFireSpline = smoothSpline(phys.rampPath(), 8);
-            drawHabitrail3D(&rp, phys.rampPath(), QColor("#b8c8df"), accent, 0.06);
+            drawHabitrail3D(&lrp, phys.rampPath(), QColor("#b8c8df"), accent, 0.06);
             const QColor portalCol = era == "1955" ? QColor("#FF9500") : cyan;
-            drawHabitrail3D(&rp, phys.portalRampPath(), portalCol.lighter(115), portalCol, 0.10);
+            drawHabitrail3D(&rrp, phys.portalRampPath(), portalCol.lighter(115), portalCol, 0.10);
 
             QPainter cgp(&fullCyberGlow);
             cgp.setRenderHint(QPainter::Antialiasing, true);
@@ -2115,7 +2134,8 @@ void PlayfieldItem::ensureStaticCache(int pixelW, int pixelH, double scaleX, dou
         QPainterPath clipPath;
         clipPath.addRoundedRect(QRectF(0, 0, TableMetrics::Width, TableMetrics::Height), m_cornerRadius, m_cornerRadius);
         cp.setClipPath(clipPath);
-        rp.setClipPath(clipPath);
+        lrp.setClipPath(clipPath);
+        rrp.setClipPath(clipPath);
         op.setClipPath(clipPath);
 
         drawBackgroundArt(&cp, accent, cyan, era);
@@ -2128,9 +2148,9 @@ void PlayfieldItem::ensureStaticCache(int pixelW, int pixelH, double scaleX, dou
         if (m_backend) {
             const auto &phys = m_backend->physics();
             m_rampFireSpline = smoothSpline(phys.rampPath(), 8);
-            drawHabitrail(&rp, phys.rampPath(), QColor("#b8c8df"), accent, 0.05);
+            drawHabitrail(&lrp, phys.rampPath(), QColor("#b8c8df"), accent, 0.05);
             const QColor portalCol = era == "1955" ? QColor("#FF9500") : cyan;
-            drawHabitrail(&rp, phys.portalRampPath(), portalCol.lighter(115), portalCol, 0.08);
+            drawHabitrail(&rrp, phys.portalRampPath(), portalCol.lighter(115), portalCol, 0.08);
 
             QPainter cgp(&fullCyberGlow);
             cgp.setRenderHint(QPainter::Antialiasing, true);
@@ -2153,12 +2173,14 @@ void PlayfieldItem::ensureStaticCache(int pixelW, int pixelH, double scaleX, dou
                            m_cornerRadius, m_cornerRadius);
     }
     cp.end();
-    rp.end();
+    lrp.end();
+    rrp.end();
     op.end();
     m_affine3D = savedAffine;
 
-    // Crop translucent ramp & glow layers tightly so per-frame blending touches zero empty pixels!
-    m_rampsCache = cropNonTransparent(fullRamps, m_rampsOffset);
+    // Crop each ramp independently so Layer C skips 65% empty center playfield every frame!
+    m_leftRampCache = cropNonTransparent(fullLeftRamp, m_leftRampOffset);
+    m_rightRampCache = cropNonTransparent(fullRightRamp, m_rightRampOffset);
     m_cyberRampGlowCache = cropNonTransparent(fullCyberGlow, m_cyberRampGlowOffset);
     m_portalRampGlowCache = cropNonTransparent(fullPortalGlow, m_portalRampGlowOffset);
 
@@ -2793,75 +2815,60 @@ void PlayfieldItem::drawSlingshotFlash3D(QPainter *p, QPointF p0, QPointF p1, QP
     p->restore();
 }
 
-void PlayfieldItem::paint(QPainter *p) {
-    const int w = static_cast<int>(std::round(width()));
-    const int h = static_cast<int>(std::round(height()));
-    if (w <= 2 || h <= 2)
-        return;
-
-    const QColor accent = m_accent.isValid() ? m_accent : QColor("#FFD60A");
-    const QColor cyan("#38E8FF");
-    const QString era = m_backend ? m_backend->timeEra() : QStringLiteral("1985");
-    const bool view3D = m_backend ? m_backend->view3D() : true;
-
-    // Fit entire 3D 6°-inclined cabinet (including chrome side rails & front lockbar)
-    // cleanly inside the viewport with zero clipping, or exact 540x1000 in 2D mode.
-    double scale = 1.0;
-    double offsetX = 0.0;
-    double offsetY = 0.0;
-    if (view3D) {
-        constexpr double minX = -26.0;
-        constexpr double maxX = 566.0;
-        constexpr double minY = 28.0;
-        constexpr double maxY = 1026.0;
-        const double spanW = maxX - minX;
-        const double spanH = maxY - minY;
-        scale = std::min(static_cast<double>(w) / spanW, static_cast<double>(h) / spanH);
-        offsetX = (w - spanW * scale) * 0.5 - minX * scale;
-        offsetY = (h - spanH * scale) * 0.5 - minY * scale;
-    } else {
-        scale = std::min(static_cast<double>(w) / TableMetrics::Width,
-                         static_cast<double>(h) / TableMetrics::Height);
-        offsetX = (w - TableMetrics::Width * scale) * 0.5;
-        offsetY = (h - TableMetrics::Height * scale) * 0.5;
+quint64 PlayfieldItem::computeDeckStateHash() const {
+    if (!m_backend)
+        return 0;
+    const auto &phys = m_backend->physics();
+    quint64 h = 14695981039346656037ULL;
+    auto mix = [&](quint64 v) {
+        h ^= v;
+        h *= 1099511628211ULL;
+    };
+    mix(static_cast<quint64>(m_backend->speedMph()));
+    mix(static_cast<quint64>(m_backend->storyChapter()));
+    mix(static_cast<quint64>(m_backend->storyLoop()));
+    mix(static_cast<quint64>(m_backend->storyProgress()));
+    mix(static_cast<quint64>(m_backend->multiballActive() ? 1 : 0));
+    mix(static_cast<quint64>(m_backend->ballSaveActive() ? 1 : 0));
+    mix(static_cast<quint64>(m_backend->hurryUpActive() ? 1 : 0));
+    mix(static_cast<quint64>(m_backend->hurryUpTarget()));
+    mix(static_cast<quint64>(m_backend->sequenceStep()));
+    mix(static_cast<quint64>(m_backend->orbitStreak()));
+    mix(static_cast<quint64>(m_backend->cyberRampStreak()));
+    mix(static_cast<quint64>(m_backend->portalRampStreak()));
+    mix(static_cast<quint64>(m_backend->bonusMultiplier()));
+    mix(static_cast<quint64>(m_backend->scientistMeetingActive() ? 1 : 0));
+    mix(static_cast<quint64>(phys.kickbackLit() ? 1 : 0));
+    mix(static_cast<quint64>(m_backend->speedArrowTimer() > 0.01 ? 1 : 0));
+    mix(static_cast<quint64>(phys.topArchChaseTimer() > 0.01 ? 1 : 0));
+    quint64 bits = 0;
+    int bit = 0;
+    for (const auto &r : phys.rollovers())
+        bits |= (r.lit ? (1ULL << bit) : 0ULL), ++bit;
+    for (const auto &d : phys.dropTargets())
+        bits |= (d.dropped ? (1ULL << bit) : 0ULL), ++bit;
+    for (const auto &s : phys.standupTargets())
+        bits |= (s.lit ? (1ULL << bit) : 0ULL), ++bit;
+    for (const auto &b : phys.balls()) {
+        if (!b.inPlungerLane && !b.onRamp && b.x > 375.0 && b.y > 335.0 && b.y < 515.0) {
+            bits |= (1ULL << 30);
+            break;
+        }
     }
+    mix(bits);
+    return h;
+}
 
-    // Build & blit all static caches at EXACT 1:1 device pixels of the painter's backing buffer
-    // (zero CPU bilinear scaling on HiDPI / 4K portrait monitors, pure SIMD memcpy for m_staticCache!).
-    const QTransform baseTransform = p->transform();
-    const double devScaleX = std::max(0.1, baseTransform.m11());
-    const double devScaleY = std::max(0.1, baseTransform.m22());
-    const int devW = std::max(1, static_cast<int>(std::round(w * devScaleX)));
-    const int devH = std::max(1, static_cast<int>(std::round(h * devScaleY)));
-    const QTransform devIdentity = QTransform::fromTranslate(baseTransform.dx(), baseTransform.dy());
-
-    ensureStaticCache(devW, devH, scale * devScaleX, scale * devScaleY,
-                      offsetX * devScaleX, offsetY * devScaleY, accent, cyan, era, view3D);
-
-    const double shakePxX = m_backend ? m_backend->physics().shakeX() * scale : 0.0;
-    const double shakePxY = m_backend ? m_backend->physics().shakeY() * scale : 0.0;
-    const int shakeDevX = static_cast<int>(std::round(shakePxX * devScaleX));
-    const int shakeDevY = static_cast<int>(std::round(shakePxY * devScaleY));
-    {
-        p->save();
-        p->setTransform(devIdentity);
-        p->setCompositionMode(QPainter::CompositionMode_Source);
-        if (shakeDevX != 0 || shakeDevY != 0)
-            p->fillRect(QRect(0, 0, devW, devH), QColor("#090b10"));
-        p->drawImage(shakeDevX, shakeDevY, m_staticCache);
-        p->restore();
-    }
-
+void PlayfieldItem::paintDeckLedsLayer(QPainter *p, double scaleX, double scaleY, double offsetX, double offsetY,
+                                       const QColor &accent, const QColor &cyan, bool view3D) const {
     if (!m_backend)
         return;
-
-    // 2. Render dynamic moving/glowing game elements using pure affine SIMD fast paths!
-    p->setRenderHint(QPainter::Antialiasing, true);
-    p->save();
-    p->translate(offsetX + shakePxX, offsetY + shakePxY);
-    p->scale(scale, scale);
-
     const auto &phys = m_backend->physics();
+
+    p->save();
+    p->setRenderHint(QPainter::Antialiasing, true);
+    p->translate(offsetX, offsetY);
+    p->scale(scaleX, scaleY);
 
     auto withDeckAnchor = [&](QPointF anchor, auto &&fn) {
         p->save();
@@ -2879,8 +2886,6 @@ void PlayfieldItem::paint(QPainter *p) {
         p->restore();
     };
 
-    // --- LAYER A: Flush playfield inserts & lights on the z = 0 inclined deck (ZERO TxProject!) ---
-    p->save();
     m_affine3D = view3D;
 
     // Animated Bidirectional Top-Arch Orbit Chase LEDs (7 jewel inserts curving over the upper dome)!
@@ -2932,8 +2937,6 @@ void PlayfieldItem::paint(QPainter *p) {
     }
 
     // Clear animated F-L-X Highway Signpost Arrows:
-    // 1) Lower-left highway pointing straight up the open Left Orbit -> F-L-X!
-    // 2) Center lane chevrons pointing straight through the Flux Gate -> Bumpers & F-L-X!
     {
         const double flxWave0 = 0.35 + 0.65 * (0.5 + 0.5 * std::sin(m_backend->fluxPulse() * 3.0));
         const double flxWave1 = 0.35 + 0.65 * (0.5 + 0.5 * std::sin(m_backend->fluxPulse() * 3.0 - 1.1));
@@ -2944,7 +2947,6 @@ void PlayfieldItem::paint(QPainter *p) {
         drawArrowInsert(p, {274.0, 442.0}, 0.0, 9.0, accent, flxWave0);
         drawArrowInsert(p, {274.0, 384.0}, 0.0, 9.4, cyan, flxWave1);
 
-        // Upper-Right Flipper glowing cyan LOOP insert in the cross-lane between Clock Tower & Cyber Ramp.
         bool ballNearUpper = false;
         for (const auto &b : phys.balls()) {
             if (!b.inPlungerLane && !b.onRamp && b.x > 375.0 && b.y > 335.0 && b.y < 515.0) {
@@ -2958,8 +2960,6 @@ void PlayfieldItem::paint(QPainter *p) {
     }
 
     // 88 MPH Lightning Hurry-Up flush-mounted polycarbonate ring inserts built directly into the playfield wood!
-    // Both target rings (Cybertruck Ramp entrance & Clock Tower saucer) are physically embedded in the deck:
-    // smoked dark amber when unlit, blazing incandescent segmented orange acrylic when Hurry-Up activates!
     {
         const bool hurryOn = m_backend->hurryUpActive();
         const int hurryTgt = m_backend->hurryUpTarget();
@@ -2971,7 +2971,6 @@ void PlayfieldItem::paint(QPainter *p) {
                 const double midR = 0.5 * (innerR + outerR);
                 const double ringW = outerR - innerR;
 
-                // 1. Warm under-playfield incandescent spill onto surrounding clearcoated wood when lit.
                 if (active) {
                     QRadialGradient spill(center, outerR * 1.65);
                     spill.setColorAt(0.0, Qt::transparent);
@@ -2983,12 +2982,10 @@ void PlayfieldItem::paint(QPainter *p) {
                     p->drawEllipse(center, outerR * 1.65, outerR * 1.65);
                 }
 
-                // 2. Recessed dark wood-cutout bezel channel matching drawCircleInsert & drawPillInsert.
                 p->setBrush(Qt::NoBrush);
                 p->setPen(QPen(QColor("#05070b"), ringW + 3.2));
                 p->drawEllipse(center, midR, midR);
 
-                // 3. Translucent frosted amber polycarbonate ring lens (smoked unlit vs blazing filament lit).
                 if (active) {
                     QRadialGradient ringGrad(center, outerR);
                     const double stopIn = qBound(0.0, innerR / outerR, 0.95);
@@ -3002,7 +2999,6 @@ void PlayfieldItem::paint(QPainter *p) {
                 }
                 p->drawEllipse(center, midR, midR);
 
-                // 4. Subtle radial polycarbonate lens ribs (8 physical acrylic segments around the collar).
                 p->setPen(QPen(QColor(10, 12, 18, active ? 130 : 185), 1.25));
                 for (int i = 0; i < 8; ++i) {
                     const double a = (i * 45.0 + 22.5) * M_PI / 180.0;
@@ -3012,7 +3008,6 @@ void PlayfieldItem::paint(QPainter *p) {
                                         center.y() + std::sin(a) * (outerR + 0.5)));
                 }
 
-                // 5. Crisp machined inner & outer seam bevel + clearcoat specular arc along the top rim.
                 p->setPen(QPen(active ? QColor(255, 225, 165, static_cast<int>(130 + 90 * hp))
                                       : QColor(125, 78, 36, 95), 0.9));
                 p->drawEllipse(center, outerR - 0.5, outerR - 0.5);
@@ -3034,7 +3029,6 @@ void PlayfieldItem::paint(QPainter *p) {
             });
         };
 
-        // Flush ring around Clock Tower saucer + flush ring at Cybertruck Ramp mouth.
         drawTableRingInsert(phys.saucerCenter(), phys.saucerRadius() + 1.5, phys.saucerRadius() + 7.5,
                             hurryOn && hurryTgt == 1);
         drawTableRingInsert({108.0, 380.0}, 19.5, 25.5, hurryOn && hurryTgt == 0);
@@ -3044,7 +3038,7 @@ void PlayfieldItem::paint(QPainter *p) {
     for (const auto &lane : phys.rollovers())
         drawCircleInsert(p, lane.center, 15.0, accent, lane.lit ? 1.0 : (0.15 + lane.flash * 0.8), lane.label);
 
-    // Clock Tower Lock Saucer (10:04 illuminated dial + pill lens insert).
+    // Clock Tower Saucer (10:04 illuminated dial + CLOCK pill insert).
     {
         const QPointF sc = phys.saucerCenter();
         const double sr = phys.saucerRadius();
@@ -3078,7 +3072,7 @@ void PlayfieldItem::paint(QPainter *p) {
         });
     }
 
-    // Scientist Meeting Hole below the upper-right flipper ("DOC LAB" — pauses ball for DMD briefing!).
+    // Scientist Meeting Hole ("DOC LAB").
     {
         const QPointF hc = phys.scientistHoleCenter();
         const double hr = phys.scientistHoleRadius();
@@ -3096,7 +3090,6 @@ void PlayfieldItem::paint(QPainter *p) {
             p->setPen(Qt::NoPen);
             p->drawEllipse(hc, hr * 1.95, hr * 1.95);
 
-            // Recessed chrome-rimmed dark lab scoop pocket.
             p->setBrush(QColor("#070a11"));
             p->setPen(QPen(meeting ? accent : cyan, 2.6));
             p->drawEllipse(hc, hr, hr);
@@ -3104,7 +3097,6 @@ void PlayfieldItem::paint(QPainter *p) {
             p->setPen(QPen(QColor("#d5e5f7"), 1.0));
             p->drawEllipse(hc, hr - 2.2, hr - 2.2);
 
-            // Stylized Doc Lab goggles icon inside scoop.
             p->setBrush(meeting ? accent : cyan);
             p->setPen(QPen(QColor("#ffffff"), 1.0));
             p->drawEllipse(QPointF(hc.x() - 4.8, hc.y() - 0.5), 3.6, 3.2);
@@ -3112,7 +3104,6 @@ void PlayfieldItem::paint(QPainter *p) {
             p->setPen(QPen(QColor("#dce8f8"), 1.4));
             p->drawLine(QPointF(hc.x() - 1.2, hc.y() - 0.5), QPointF(hc.x() + 1.2, hc.y() - 0.5));
 
-            // Subtle guiding chevron below-left pointing gently into DOC LAB so it's easy to spot!
             drawArrowInsert(p, {hc.x() - 34.0, hc.y() + 14.0}, 52.0, 7.5, meeting ? accent : cyan,
                             meeting ? 1.0 : (0.30 + 0.45 * pulse));
 
@@ -3139,12 +3130,10 @@ void PlayfieldItem::paint(QPainter *p) {
         }
     }
 
-    // Dynamic ramp 1-2-3 entry arrows & vortex on deck (skip 2D habitrail glow when 3D).
     if (!view3D) {
         drawRampDynamic(p, accent, cyan);
         drawPortalRampDynamic(p, accent, cyan);
     } else {
-        // Draw flush 1-2-3 arrows & portal vortex on z=0 deck without the 2D habitrail overlay.
         const double rGlow = phys.rampGlow();
         const bool chHi = (m_backend->storyChapter() == 1 || m_backend->storyChapter() == 4 ||
                            (m_backend->storyChapter() == 5 && m_backend->multiballActive()));
@@ -3178,7 +3167,132 @@ void PlayfieldItem::paint(QPainter *p) {
         drawCircleInsert(p, {386.0, 102.0}, 12.0, portalCol, 0.55 + 0.45 * pGlow, nextEraCode);
     }
 
-    // Center Rubber Drain Post + Spring Plunger + Spinner on deck (slightly elevated in 3D!).
+    m_affine3D = false;
+    p->restore();
+}
+
+void PlayfieldItem::paint(QPainter *p) {
+    m_paintQueued = false;
+    const int w = static_cast<int>(std::round(width()));
+    const int h = static_cast<int>(std::round(height()));
+    if (w <= 2 || h <= 2)
+        return;
+
+    const QColor accent = m_accent.isValid() ? m_accent : QColor("#FFD60A");
+    const QColor cyan("#38E8FF");
+    const QString era = m_backend ? m_backend->timeEra() : QStringLiteral("1985");
+    const bool view3D = m_backend ? m_backend->view3D() : true;
+
+    // Fit entire 3D 6°-inclined cabinet (including chrome side rails & front lockbar)
+    // cleanly inside the viewport with zero clipping, or exact 540x1000 in 2D mode.
+    double scale = 1.0;
+    double offsetX = 0.0;
+    double offsetY = 0.0;
+    if (view3D) {
+        constexpr double minX = -26.0;
+        constexpr double maxX = 566.0;
+        constexpr double minY = 28.0;
+        constexpr double maxY = 1026.0;
+        const double spanW = maxX - minX;
+        const double spanH = maxY - minY;
+        scale = std::min(static_cast<double>(w) / spanW, static_cast<double>(h) / spanH);
+        offsetX = (w - spanW * scale) * 0.5 - minX * scale;
+        offsetY = (h - spanH * scale) * 0.5 - minY * scale;
+    } else {
+        scale = std::min(static_cast<double>(w) / TableMetrics::Width,
+                         static_cast<double>(h) / TableMetrics::Height);
+        offsetX = (w - TableMetrics::Width * scale) * 0.5;
+        offsetY = (h - TableMetrics::Height * scale) * 0.5;
+    }
+
+    // Build & blit all static caches at EXACT 1:1 device pixels of the painter's backing buffer
+    // (zero CPU bilinear scaling on HiDPI / 4K portrait monitors, pure SIMD memcpy for deck cache!).
+    const QTransform baseTransform = p->transform();
+    const double devScaleX = std::max(0.1, baseTransform.m11());
+    const double devScaleY = std::max(0.1, baseTransform.m22());
+    const int devW = std::max(1, static_cast<int>(std::round(w * devScaleX)));
+    const int devH = std::max(1, static_cast<int>(std::round(h * devScaleY)));
+    const QTransform devIdentity = QTransform::fromTranslate(baseTransform.dx(), baseTransform.dy());
+
+    ensureStaticCache(devW, devH, scale * devScaleX, scale * devScaleY,
+                      offsetX * devScaleX, offsetY * devScaleY, accent, cyan, era, view3D);
+
+    const double shakePxX = m_backend ? m_backend->physics().shakeX() * scale : 0.0;
+    const double shakePxY = m_backend ? m_backend->physics().shakeY() * scale : 0.0;
+    const int shakeDevX = static_cast<int>(std::round(shakePxX * devScaleX));
+    const int shakeDevY = static_cast<int>(std::round(shakePxY * devScaleY));
+
+    if (!m_backend) {
+        p->save();
+        p->setTransform(devIdentity);
+        p->setCompositionMode(QPainter::CompositionMode_Source);
+        p->drawImage(0, 0, m_staticCache);
+        p->restore();
+        return;
+    }
+
+    // Refresh composed deck+LEDs cache immediately on any state change or every 48ms (~21 Hz
+    // breathing LED glow), so 3 out of 4 frames skip rasterizing all 53 flush deck inserts
+    // while balls, flippers, bumpers, plunger, spinner & sparks stay locked at 60-120 FPS!
+    const quint64 curHash = computeDeckStateHash();
+    const bool needDeckRefresh = m_deckComposedCache.isNull() ||
+                                 m_deckComposedCache.size() != m_staticCache.size() ||
+                                 curHash != m_deckStateHash ||
+                                 !m_deckLedTimer.isValid() ||
+                                 m_deckLedTimer.elapsed() >= 48;
+    if (needDeckRefresh) {
+        if (m_deckComposedCache.size() != m_staticCache.size())
+            m_deckComposedCache = QImage(m_staticCache.size(), QImage::Format_ARGB32_Premultiplied);
+        {
+            QPainter dp(&m_deckComposedCache);
+            dp.setCompositionMode(QPainter::CompositionMode_Source);
+            dp.drawImage(0, 0, m_staticCache);
+            dp.setCompositionMode(QPainter::CompositionMode_SourceOver);
+            paintDeckLedsLayer(&dp, scale * devScaleX, scale * devScaleY,
+                               offsetX * devScaleX, offsetY * devScaleY, accent, cyan, view3D);
+        }
+        m_deckStateHash = curHash;
+        m_deckLedTimer.restart();
+    }
+
+    {
+        p->save();
+        p->setTransform(devIdentity);
+        p->setCompositionMode(QPainter::CompositionMode_Source);
+        if (shakeDevX != 0 || shakeDevY != 0)
+            p->fillRect(QRect(0, 0, devW, devH), QColor("#090b10"));
+        p->drawImage(shakeDevX, shakeDevY, m_deckComposedCache);
+        p->restore();
+    }
+
+    // 2. Render full-framerate (60-120 FPS) moving hardware: Plunger, Spinner, Targets, Bumpers, Balls, Flippers!
+    p->setRenderHint(QPainter::Antialiasing, true);
+    p->save();
+    p->translate(offsetX + shakePxX, offsetY + shakePxY);
+    p->scale(scale, scale);
+
+    const auto &phys = m_backend->physics();
+
+    auto withDeckAnchor = [&](QPointF anchor, auto &&fn) {
+        p->save();
+        const bool prev = m_affine3D;
+        m_affine3D = false;
+        if (view3D) {
+            const QPointF pr = project3D(anchor.x(), anchor.y(), 0.0, true);
+            const double s = perspectiveScale3D(anchor.y(), 0.0, true);
+            p->translate(pr);
+            p->scale(s, s * 0.9945);
+            p->translate(-anchor);
+        }
+        fn();
+        m_affine3D = prev;
+        p->restore();
+    };
+
+    p->save();
+    m_affine3D = view3D;
+
+    // Center Rubber Drain Post + Slingshots in 2D mode, plus live Spring Plunger & Flux Spinner.
     if (!view3D) {
         drawRubberSlingshot(p, {92, 694}, {92, 786}, {140, 822}, accent, phys.leftSlingshotFlash(), false);
         drawRubberSlingshot(p, {412, 694}, {412, 786}, {364, 822}, accent, phys.rightSlingshotFlash(), true);
@@ -3489,12 +3603,14 @@ void PlayfieldItem::paint(QPainter *p) {
             p->drawEllipse(sPos, 2.5 * alpha + 0.8, 2.5 * alpha + 0.8);
         }
 
-        // --- LAYER C: Tightly cropped Elevated 3D Crystal-Glass Ramps + Pre-Baked Glows (1:1 device pixels!) ---
+        // --- LAYER C: Two Separate Tightly-Cropped Elevated 3D Ramps + Pre-Baked Glows (1:1 device pixels!) ---
         {
             p->save();
             p->setTransform(devIdentity);
-            if (!m_rampsCache.isNull())
-                p->drawImage(m_rampsOffset.x() + shakeDevX, m_rampsOffset.y() + shakeDevY, m_rampsCache);
+            if (!m_leftRampCache.isNull())
+                p->drawImage(m_leftRampOffset.x() + shakeDevX, m_leftRampOffset.y() + shakeDevY, m_leftRampCache);
+            if (!m_rightRampCache.isNull())
+                p->drawImage(m_rightRampOffset.x() + shakeDevX, m_rightRampOffset.y() + shakeDevY, m_rightRampCache);
             if (phys.rampGlow() > 0.08 && !m_cyberRampGlowCache.isNull()) {
                 p->setOpacity(qBound(0.0, phys.rampGlow(), 1.0));
                 p->drawImage(m_cyberRampGlowOffset.x() + shakeDevX, m_cyberRampGlowOffset.y() + shakeDevY,
@@ -3599,12 +3715,14 @@ void PlayfieldItem::paint(QPainter *p) {
             p->drawEllipse(QPointF(sp.x, sp.y), 2.5 * alpha + 0.8, 2.5 * alpha + 0.8);
         }
 
-        // Elevated glass ramps ABOVE deck LEDs, targets & ground balls in 2D mode too (1:1 device pixels)!
+        // Elevated glass ramps ABOVE deck LEDs, targets & ground balls in 2D mode too (2-split 1:1 device pixels)!
         {
             p->save();
             p->setTransform(devIdentity);
-            if (!m_rampsCache.isNull())
-                p->drawImage(m_rampsOffset.x() + shakeDevX, m_rampsOffset.y() + shakeDevY, m_rampsCache);
+            if (!m_leftRampCache.isNull())
+                p->drawImage(m_leftRampOffset.x() + shakeDevX, m_leftRampOffset.y() + shakeDevY, m_leftRampCache);
+            if (!m_rightRampCache.isNull())
+                p->drawImage(m_rightRampOffset.x() + shakeDevX, m_rightRampOffset.y() + shakeDevY, m_rightRampCache);
             if (phys.rampGlow() > 0.08 && !m_cyberRampGlowCache.isNull()) {
                 p->setOpacity(qBound(0.0, phys.rampGlow(), 1.0));
                 p->drawImage(m_cyberRampGlowOffset.x() + shakeDevX, m_cyberRampGlowOffset.y() + shakeDevY,
