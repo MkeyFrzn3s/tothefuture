@@ -803,7 +803,7 @@ private slots:
                     }
                 }
             }
-            QVERIFY2(minVy < -75.0 && peakReboundSpeed > 240.0 && maxGap > 12.0,
+            QVERIFY2(minVy < -100.0 && peakReboundSpeed > 320.0 && maxGap > 12.0,
                      qPrintable(QString("Fast ball stuck to raised flipper rubber! minVy=%1 spd=%2 gap=%3")
                                     .arg(minVy).arg(peakReboundSpeed).arg(maxGap)));
         }
@@ -1680,28 +1680,70 @@ private slots:
                      qPrintable(QString("Lifted flipper artificially accelerated ball! jump=%1").arg(maxFakeAccel)));
         }
 
-        // 3. Slow inlane trickle onto a LIFTED flipper slows naturally under gravity and cradles cleanly.
-        {
+        // 3. Real pinball 3-tier roll arcs along a LIFTED flipper (zero fake accel!):
+        //    - Low speed  -> rolls to middle of lifted flipper (t ~ 0.45..0.68) and returns to rest
+        //    - Mid speed  -> rolls to tip of lifted flipper (t ~ 0.78..1.05) and returns to rest
+        //    - High speed -> runs cleanly over the lifted flipper tip into play!
+        auto probeInlaneSpeed = [&](double inSpd) {
             PinballPhysics phys;
             phys.setLeftFlipper(true);
             for (int i = 0; i < 15; ++i)
                 phys.step(1.0 / 60.0);
-            PinballBall slow;
-            slow.id = 2;
-            slow.x = 110.0;
-            slow.y = 828.0;
-            slow.vx = 100.0;
-            slow.vy = 80.0;
-            slow.inPlungerLane = false;
-            phys.mutableBalls().append(slow);
+            const double ang = 35.35 * M_PI / 180.0;
+            PinballBall b;
+            b.id = 2;
+            b.x = 125.8;
+            b.y = 838.1;
+            b.vx = std::cos(ang) * inSpd;
+            b.vy = std::sin(ang) * inSpd;
+            b.inPlungerLane = false;
+            phys.mutableBalls().append(b);
 
-            double maxX = 0.0;
-            for (int f = 0; f < 90; ++f) {
+            const auto &fl = phys.flippers()[0];
+            const QPointF tip = fl.tip();
+            const double abx = tip.x() - fl.pivot.x();
+            const double aby = tip.y() - fl.pivot.y();
+            const double lenSq = abx * abx + aby * aby;
+
+            double maxT = 0.0;
+            bool ranOver = false;
+            bool returnedToRest = false;
+            int restFrames = 0;
+            for (int f = 0; f < 140; ++f) {
                 phys.step(1.0 / 60.0);
-                if (!phys.balls().isEmpty())
-                    maxX = std::max(maxX, phys.balls().first().x);
+                if (phys.balls().isEmpty())
+                    break;
+                const auto &c = phys.balls().first();
+                const double t = ((c.x - fl.pivot.x()) * abx + (c.y - fl.pivot.y()) * aby) / lenSq;
+                if (c.x > 140.0)
+                    maxT = std::max(maxT, t);
+                if (c.x > 224.0)
+                    ranOver = true;
+                if (c.x > 135.0 && t < 0.25 && std::hypot(c.vx, c.vy) < 35.0)
+                    restFrames++;
+                else
+                    restFrames = 0;
+                if (restFrames >= 10)
+                    returnedToRest = true;
             }
-            QVERIFY2(maxX < 210.0, qPrintable(QString("Slow trickle overshot lifted flipper! maxX=%1").arg(maxX)));
+            return std::tuple{maxT, ranOver, returnedToRest};
+        };
+
+        {
+            const auto [lowT, lowOver, lowRest] = probeInlaneSpeed(180.0);
+            QVERIFY2(!lowOver && lowRest && lowT >= 0.40 && lowT <= 0.70,
+                     qPrintable(QString("Low speed should roll to middle & rest! maxT=%1 over=%2 rest=%3")
+                                    .arg(lowT).arg(lowOver).arg(lowRest)));
+
+            const auto [midT, midOver, midRest] = probeInlaneSpeed(320.0);
+            QVERIFY2(!midOver && midRest && midT >= 0.78 && midT <= 1.05,
+                     qPrintable(QString("Mid speed should roll to tip & rest! maxT=%1 over=%2 rest=%3")
+                                    .arg(midT).arg(midOver).arg(midRest)));
+
+            const auto [hiT, hiOver, hiRest] = probeInlaneSpeed(460.0);
+            QVERIFY2(hiOver && hiT > 1.20,
+                     qPrintable(QString("High speed should run over lifted flipper! maxT=%1 over=%2 rest=%3")
+                                    .arg(hiT).arg(hiOver).arg(hiRest)));
         }
     }
 

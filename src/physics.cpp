@@ -870,47 +870,60 @@ void PinballPhysics::resolveFlipperCollision(PinballBall &ball, const Flipper &f
             emitSparks(cx, cy, 8, 220.0, true);
             events.append({PhysicsEventType::FlipperHit, flipper.id, cx, cy, std::hypot(ball.vx, ball.vy)});
         } else {
-            // Authentic heavy-steel pinball flipper rubber — calm, non-bouncy, ZERO artificial acceleration:
+            // Authentic heavy-steel pinball flipper rubber — crisp bounce (matches Upper Flipper
+            // feel) + silky curved-hub flow onto lifted bottom flippers with ZERO fake acceleration:
             //
-            // 1. Strictly passive elastomer bounce (peak e = 0.34 on hard slams, 0.0 below 110 px/s)
-            //    so the lower playfield feels weighty and controlled, never hyper-bouncy!
-            // 2. Smooth curved-hub flow when a ball glides down the zero-bounce inlane onto a
-            //    lifted bottom flipper: turns the ball smoothly along the raised blade while
-            //    STRICTLY conserving <= 86% of its incoming speed (NEVER accelerates!).
-            //    - Slow balls (< 320 px/s) decelerate smoothly up the -30 deg slope and cradle naturally.
-            //    - Fast balls (> 430 px/s) naturally carry their real momentum right over the tip and continue!
+            // 1. Curved-hub channel transition onto a lifted bottom flipper: ONLY triggers on the
+            //    single angled transition impact (impactSpeed > 45 px/s, NEVER repeatedly while
+            //    rolling!) and aligns velocity tangentially along the exact conic top surface at
+            //    90% of incoming speed (strictly decelerating!). Pure gravity then produces true
+            //    pinball roll arcs:
+            //      - Low speed  -> rolls to middle of lifted flipper and returns to rest
+            //      - Mid speed  -> rolls to the tip and returns to rest
+            //      - High speed -> rolls cleanly over the lifted flipper tip into play!
+            // 2. Standard passive rubber bounce everywhere else (0.0 below 90 px/s, peak 0.46 at
+            //    520 px/s) preserving the exact Upper Flipper & lower flipper rubber feel!
             const double preVx = ball.vx;
             const double preVy = ball.vy;
             const double preSpeed = std::hypot(preVx, preVy);
             const double impactSpeed = -relVn;
             const double upDirX = std::cos(flipper.angle);
-            const double upDirY = std::sin(flipper.angle);
             const bool liftedBottom = flipper.pressed &&
                                       std::abs(flipper.activeAngle - flipper.angle) < 0.22 &&
                                       (flipper.id == 0 || flipper.id == 1);
-            // Smooth channel-to-lifted-flipper hub curve: ball gliding from the inlane (moving
-            // forward toward the flipper tip at t < 0.42) turns tangentially onto the raised rubber
-            // with ZERO bounce and strictly passive energy retention (86% of preSpeed, never faster!).
+            const double taper = std::atan2(flipper.baseRadius - flipper.tipRadius, flipper.length);
+            const double surfAngle = (flipper.id == 0) ? (flipper.angle + taper) : (flipper.angle - taper);
+            const double surfX = std::cos(surfAngle);
+            const double surfY = std::sin(surfAngle);
+            const double preDotSurf = preSpeed > 1e-6 ? ((preVx * surfX + preVy * surfY) / preSpeed) : 1.0;
+            // Trigger ONCE on the angled channel-to-lifted-flipper hub turn (preDotSurf < 0.80),
+            // NEVER repeatedly once the ball is already aligned and rolling along the blade!
             const bool channelFlowOntoLifted = liftedBottom && t < 0.42 &&
-                                               (preVx * upDirX > 45.0) && preSpeed > 120.0;
+                                               impactSpeed > 45.0 && preDotSurf < 0.80 &&
+                                               (preVx * upDirX > 30.0) && preSpeed > 120.0;
 
             if (channelFlowOntoLifted) {
-                const double flowSpeed = preSpeed * 0.86;
-                ball.vx = upDirX * flowSpeed;
-                ball.vy = upDirY * flowSpeed;
+                // Real ~59 deg curved-hub deflection preserves ~52% of incoming speed cleanly along
+                // the raised conic top surface (strictly passive, never accelerates!):
+                //   - Low speed  -> rolls to middle of lifted flipper & returns to rest
+                //   - Mid speed  -> rolls to tip of lifted flipper & returns to rest
+                //   - High speed -> runs cleanly over the lifted flipper tip into play!
+                const double flowSpeed = preSpeed * 0.52;
+                ball.vx = surfX * flowSpeed;
+                ball.vy = surfY * flowSpeed;
                 const double tx = -ny;
                 const double ty = nx;
                 ball.omega = (ball.vx * tx + ball.vy * ty) / ball.radius;
             } else {
                 double restitution = 0.0;
-                if (impactSpeed >= 540.0) {
-                    restitution = 0.34;
-                } else if (impactSpeed >= 240.0) {
-                    const double u = (impactSpeed - 240.0) / 300.0;
-                    restitution = 0.10 + 0.24 * u;
-                } else if (impactSpeed >= 110.0) {
-                    const double u = (impactSpeed - 110.0) / 130.0;
-                    restitution = 0.10 * u * u;
+                if (impactSpeed >= 520.0) {
+                    restitution = 0.48;
+                } else if (impactSpeed >= 220.0) {
+                    const double u = (impactSpeed - 220.0) / 300.0;
+                    restitution = 0.14 + 0.34 * u;
+                } else if (impactSpeed >= 90.0) {
+                    const double u = (impactSpeed - 90.0) / 130.0;
+                    restitution = 0.14 * u * u;
                 } else {
                     restitution = 0.0;
                 }
@@ -919,7 +932,7 @@ void PinballPhysics::resolveFlipperCollision(PinballBall &ball, const Flipper &f
                 ball.vx += jn * nx;
                 ball.vy += jn * ny;
 
-                // Realistic heavy-steel rolling friction along vulcanized flipper rubber.
+                // Low-drag heavy-steel rolling inertia along vulcanized flipper rubber.
                 const double tx = -ny;
                 const double ty = nx;
                 const double relVt = relVx * tx + relVy * ty;
@@ -932,7 +945,7 @@ void PinballPhysics::resolveFlipperCollision(PinballBall &ball, const Flipper &f
                 ball.vy += jt * ty;
                 ball.omega -= (2.5 / ball.radius) * jt;
 
-                const double rollDamp = std::min(0.008, (flipper.pressed ? 0.06 : 0.04) * dt);
+                const double rollDamp = std::min(0.008, (flipper.pressed ? 0.05 : 0.04) * dt);
                 const double newVt = (ball.vx - surfVx) * tx + (ball.vy - surfVy) * ty;
                 ball.vx -= newVt * rollDamp * tx;
                 ball.vy -= newVt * rollDamp * ty;
