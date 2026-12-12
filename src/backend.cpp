@@ -555,6 +555,21 @@ bool Backend::grantExtraBall() {
     return true;
 }
 
+void Backend::celebrateExtraBall(const QString &reason) {
+    // Unmistakable arcade BIG BANG celebration whenever an Extra Ball is earned!
+    m_lightningFlash = 1.0;
+    m_timeJumpFlash = 1.0;
+    m_audio.playSfx(SoundEffect::Lightning, 0.95f, 1.08f);
+    m_audio.playSfx(SoundEffect::ChapterComplete, 1.0f, 1.18f);
+    m_gamepad.rumble(1.0f, 1.0f, 480);
+    const QString readyTxt = (m_extraBalls > 1)
+                                 ? tr("%1 • %2 Extra Balls Ready!").arg(reason).arg(m_extraBalls)
+                                 : tr("%1 • Shoot Again After Drain!").arg(reason);
+    showBanner(tr("★ EXTRA BALL! ★"), readyTxt, 3.8);
+    triggerDmdClip("extraball", tr("★ EXTRA BALL! ★"), tr("SHOOT AGAIN • %1").arg(reason.toUpper()), 4.4);
+    emit hudChanged();
+}
+
 void Backend::awardPoints(long long basePoints, bool applyPlayfieldMult) {
     if (m_tilted)
         return;
@@ -569,15 +584,17 @@ void Backend::awardPoints(long long basePoints, bool applyPlayfieldMult) {
         // can never re-trigger extra balls on every subsequent bumper hit.
         while (m_score >= m_nextExtraBallScore)
             m_nextExtraBallScore *= 2;
-        if (grantExtraBall()) {
-            m_audio.playSfx(SoundEffect::ChapterComplete, 0.85f, 1.1f);
-            showBanner(tr("EXTRA BALL AWARDED!"), tr("Score milestone reached"), 2.4);
-            triggerDmdClip("extraball", tr("EXTRA BALL!"), tr("SHOOT AGAIN"), 2.8);
-        }
+        if (grantExtraBall())
+            celebrateExtraBall(tr("Score Milestone"));
     }
 }
 
 void Backend::showBanner(const QString &title, const QString &subtitle, double seconds) {
+    // Never let routine shot/speed banners immediately clobber an active Extra Ball celebration!
+    if (m_bannerTimer > 1.2 && m_bannerTitle.contains("EXTRA BALL") &&
+        !title.contains("EXTRA BALL") && !title.contains("TILT") && !title.contains("GAME OVER")) {
+        return;
+    }
     m_bannerTitle = title;
     m_bannerSubtitle = subtitle;
     m_bannerTimer = seconds;
@@ -585,6 +602,10 @@ void Backend::showBanner(const QString &title, const QString &subtitle, double s
 }
 
 void Backend::triggerDmdClip(const QString &clip, const QString &title, const QString &subtitle, double seconds) {
+    // Protect the BIG BANG Extra Ball DMD cutscene from being overwritten on the same tick
+    // by routine ramp/speed/overdrive/sequence clips!
+    if (m_dmdClip == "extraball" && m_dmdTimer > 1.0 && clip != "extraball" && clip != "tilt")
+        return;
     m_dmdClip = clip;
     m_dmdTitle = title;
     m_dmdSubtitle = subtitle;
@@ -747,8 +768,7 @@ void Backend::completeCurrentChapter() {
         m_storyChapter = 4;
         m_storyProgress = 0;
         if (grantExtraBall()) {
-            showBanner(tr("BULLY DODGED • EXTRA BALL!"), tr("Chapter 3 Complete • +200,000"), 3.0);
-            triggerDmdClip("chapter", tr("HOVER CHASE WON!"), tr("EXTRA BALL • +200,000"), 3.4);
+            celebrateExtraBall(tr("Hover Chase Won • +200,000"));
         } else {
             m_score += 100000;
             showBanner(tr("BULLY DODGED • +100,000!"), tr("Chapter 3 Complete • Max Extra Balls"), 3.0);
@@ -1287,12 +1307,21 @@ void Backend::handlePhysicsEvent(const PhysicsEvent &ev) {
         emit hudChanged();
         break;
 
-    case PhysicsEventType::KickbackSaved:
-        awardPoints(15000);
+    case PhysicsEventType::KickbackSaved: {
+        // Modest save penalty for leaking down the left outlane (clamped so score never goes negative).
+        constexpr long long KickbackPenalty = 25000LL;
+        const long long deducted = std::min(m_score, KickbackPenalty);
+        m_score -= deducted;
         m_audio.playSfx(SoundEffect::Kickback, 0.92f);
         m_gamepad.rumble(0.75f, 0.65f, 170);
-        showBanner(tr("FLUX KICKBACK SAVE!"), tr("Outlane deflected"), 1.8);
+        const QString sub = deducted > 0
+                                ? tr("-%1 Save Penalty • Outlane Deflected")
+                                      .arg(QLocale().toString(static_cast<qlonglong>(deducted)))
+                                : tr("Outlane Deflected");
+        showBanner(tr("FLUX KICKBACK SAVE!"), sub, 2.1);
+        emit hudChanged();
         break;
+    }
 
     case PhysicsEventType::FlipperHit:
         if (ev.elementId == 2)
@@ -1372,8 +1401,11 @@ void Backend::serveNextBall() {
 
     if (m_extraBalls > 0) {
         m_extraBalls--;
+        m_timeJumpFlash = 0.7;
+        m_audio.playSfx(SoundEffect::ChapterComplete, 0.80f, 1.15f);
         m_physics.spawnBallInPlunger();
-        showBanner(tr("SHOOT AGAIN — EXTRA BALL!"), tr("Hold Space to launch"), 2.2);
+        showBanner(tr("★ SHOOT AGAIN — EXTRA BALL! ★"), tr("Same ball #%1 • Hold Space to launch").arg(m_ball), 2.8);
+        triggerDmdClip("extraball", tr("SHOOT AGAIN!"), tr("EXTRA BALL ACTIVE • LAUNCH!"), 3.0);
         emit hudChanged();
         return;
     }

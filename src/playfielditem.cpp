@@ -2380,6 +2380,18 @@ void PlayfieldItem::drawCybertruckOverlay(QPainter *p, const QColor &accent, con
         p->setPen(shieldCol);
         p->drawText(shieldRect, Qt::AlignCenter, QStringLiteral("FLUX SHIELD"));
     }
+
+    // Classic lower-center flush backlit "EXTRA BALL" (Shoot Again) playfield jewel insert
+    // cleanly positioned between the flippers so you ALWAYS see when an Extra Ball is ready!
+    if (m_backend) {
+        const int eb = m_backend->extraBalls();
+        const double pulse = 0.5 + 0.5 * std::sin(m_backend->fluxPulse() * 4.2);
+        const QRectF ebRect(cx - 54.0, 845.0, 108.0, 19.0);
+        const QColor ebCol = eb > 0 ? QColor("#FF9B1A") : QColor("#4d5c78");
+        const double lit = eb > 0 ? (0.68 + 0.32 * pulse) : 0.14;
+        const QString ebText = eb > 1 ? QString("EXTRA BALL ×%1").arg(eb) : QStringLiteral("EXTRA BALL");
+        drawPillInsert(p, ebRect, ebCol, lit, ebText);
+    }
     p->restore();
 }
 
@@ -2830,6 +2842,7 @@ quint64 PlayfieldItem::computeDeckStateHash() const {
     mix(static_cast<quint64>(m_backend->storyProgress()));
     mix(static_cast<quint64>(m_backend->multiballActive() ? 1 : 0));
     mix(static_cast<quint64>(m_backend->ballSaveActive() ? 1 : 0));
+    mix(static_cast<quint64>(m_backend->extraBalls()));
     mix(static_cast<quint64>(m_backend->hurryUpActive() ? 1 : 0));
     mix(static_cast<quint64>(m_backend->hurryUpTarget()));
     mix(static_cast<quint64>(m_backend->sequenceStep()));

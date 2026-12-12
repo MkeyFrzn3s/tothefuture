@@ -183,6 +183,7 @@ private:
     void pollGamepad();
     void awardPoints(long long basePoints, bool applyPlayfieldMult = true);
     bool grantExtraBall();
+    void celebrateExtraBall(const QString &reason);
     void showBanner(const QString &title, const QString &subtitle, double seconds = 2.4);
     void triggerDmdClip(const QString &clip, const QString &title, const QString &subtitle, double seconds = 3.0);
     void boostSpeed(double deltaMph);

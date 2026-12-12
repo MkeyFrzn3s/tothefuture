@@ -246,11 +246,14 @@ void DmdDisplayItem::drawTopMiniHud(QPainter *p, const QRectF &r, const QColor &
     p->drawText(QRectF(r.left() + 8.0, r.top() + 1.0, r.width() * 0.5, 15.0),
                 Qt::AlignLeft | Qt::AlignVCenter, scoreStr);
 
+    const int ballsAfter = std::max(0, m_backend->maxBalls() - m_backend->ball()) + m_backend->extraBalls();
     const QString ballStr = m_backend->extraBalls() > 0
-                                ? QString("BALL %1/%2 +%3").arg(m_backend->ball()).arg(m_backend->maxBalls()).arg(m_backend->extraBalls())
-                                : QString("BALL %1/%2").arg(m_backend->ball()).arg(m_backend->maxBalls());
-    p->setPen(cyan);
-    p->drawText(QRectF(r.right() - 130.0, r.top() + 1.0, 122.0, 15.0),
+                                ? QString("BALL %1/%2  ★ +%3 EXTRA").arg(m_backend->ball()).arg(m_backend->maxBalls()).arg(m_backend->extraBalls())
+                                : (ballsAfter == 0
+                                       ? QString("BALL %1/%2 • LAST BALL").arg(m_backend->ball()).arg(m_backend->maxBalls())
+                                       : QString("BALL %1/%2 • %3 LEFT").arg(m_backend->ball()).arg(m_backend->maxBalls()).arg(ballsAfter));
+    p->setPen(m_backend->extraBalls() > 0 ? amber.lighter(115) : cyan);
+    p->drawText(QRectF(r.right() - 210.0, r.top() + 1.0, 202.0, 15.0),
                 Qt::AlignRight | Qt::AlignVCenter, ballStr);
     p->restore();
 }
@@ -299,44 +302,102 @@ void DmdDisplayItem::drawScoreboard(QPainter *p, const QRectF &r, const QColor &
                 Qt::AlignLeft | Qt::AlignVCenter,
                 QString("HI %1  •  %2x BONUS  •  %3").arg(hiStr).arg(m_backend->bonusMultiplier()).arg(m_backend->eraPerkSummary()));
 
-    // 2. Right Arcade Cluster: Glowing Chrome Ball Rack + Era + MPH Speedometer!
+    // 2. Right Arcade Cluster: Unmistakable Ball-Remaining Counter + Glowing Ball Rack + Era/MPH!
     const double rightX = r.right() - 10.0;
-
-    // Visual arcade ball rack (3 steel pinballs + extra ball indicators).
     const int curBall = m_backend->ball();
     const int maxBalls = m_backend->maxBalls();
     const int extra = m_backend->extraBalls();
-    p->setPen(cyan);
-    p->drawText(QRectF(rightX - 148.0, r.top() + 6.0, 68.0, 15.0),
-                Qt::AlignRight | Qt::AlignVCenter, QString("BALL %1/%2").arg(curBall).arg(maxBalls));
+    const int ballsAfter = std::max(0, maxBalls - curBall) + extra;
+
+    // Top-right visual steel pinball rack (3 standard ball slots + glowing gold Extra Ball orbs!).
+    const int totalSlots = maxBalls + extra;
+    const double slotSpacing = 17.5;
+    const double rackW = totalSlots * slotSpacing + 10.0;
+    const QRectF rackBox(rightX - rackW, r.top() + 5.0, rackW, 21.0);
+    p->setBrush(QColor("#0a0f1a"));
+    p->setPen(QPen(extra > 0 ? amber : QColor("#364866"), extra > 0 ? 1.4 : 1.0));
+    p->drawRoundedRect(rackBox, 10.5, 10.5);
 
     for (int i = 0; i < maxBalls; ++i) {
-        const double bx = rightX - (maxBalls - 1 - i) * 16.0 - 8.0;
-        const double by = r.top() + 13.5;
+        const double bx = rackBox.left() + 13.5 + i * slotSpacing;
+        const double by = rackBox.center().y();
         const bool remaining = (i + 1) >= curBall;
         const bool active = (i + 1) == curBall;
         if (remaining) {
-            QRadialGradient bg(bx - 1.5, by - 1.5, 6.5);
+            if (active) {
+                QColor halo = amber;
+                halo.setAlpha(static_cast<int>(65 + 75 * pulse));
+                p->setBrush(halo);
+                p->setPen(Qt::NoPen);
+                p->drawEllipse(QPointF(bx, by), 8.2, 8.2);
+            }
+            QRadialGradient bg(bx - 1.8, by - 1.8, 7.2);
             bg.setColorAt(0.0, QColor("#ffffff"));
-            bg.setColorAt(0.45, active ? amber : QColor("#b8cde4"));
-            bg.setColorAt(1.0, active ? plasmaOrange.darker(140) : QColor("#3a485e"));
+            bg.setColorAt(0.45, active ? amber : QColor("#cde2f8"));
+            bg.setColorAt(1.0, active ? plasmaOrange.darker(135) : QColor("#3a4c66"));
             p->setBrush(bg);
-            p->setPen(QPen(active ? QColor("#ffffff") : QColor("#7a90ac"), 1.0));
+            p->setPen(QPen(active ? QColor("#ffffff") : QColor("#8ea7c4"), 1.0));
         } else {
-            p->setBrush(QColor("#141a26"));
-            p->setPen(QPen(QColor("#2c374c"), 1.0));
+            p->setBrush(QColor("#111722"));
+            p->setPen(QPen(QColor("#2c384e"), 1.0));
         }
-        p->drawEllipse(QPointF(bx, by), 5.2, 5.2);
+        p->drawEllipse(QPointF(bx, by), 6.0, 6.0);
     }
 
-    if (extra > 0) {
-        p->setPen(amber);
-        p->drawText(QRectF(rightX - 180.0, r.top() + 6.0, 30.0, 15.0),
-                    Qt::AlignRight | Qt::AlignVCenter, QString("+%1").arg(extra));
+    // Distinct blazing golden Extra Ball orbs right beside the 3 standard balls!
+    for (int e = 0; e < extra; ++e) {
+        const double bx = rackBox.left() + 13.5 + (maxBalls + e) * slotSpacing;
+        const double by = rackBox.center().y();
+        QColor halo = QColor("#FF9500");
+        halo.setAlpha(static_cast<int>(90 + 110 * pulse));
+        p->setBrush(halo);
+        p->setPen(Qt::NoPen);
+        p->drawEllipse(QPointF(bx, by), 8.6, 8.6);
+
+        QRadialGradient eg(bx - 1.6, by - 1.6, 7.2);
+        eg.setColorAt(0.0, QColor("#ffffff"));
+        eg.setColorAt(0.45, QColor("#FFE047"));
+        eg.setColorAt(1.0, QColor("#FF6B00"));
+        p->setBrush(eg);
+        p->setPen(QPen(QColor("#ffffff"), 1.2));
+        p->drawEllipse(QPointF(bx, by), 6.2, 6.2);
     }
 
-    // Era + Playfield Multiplier + Live MPH LED readout pills.
-    const double pillY = r.top() + 26.0;
+    // Crisp unmistakable Ball Counter + Remaining/Extra Badge right next to the steel ball rack!
+    QFont ballFont("monospace");
+    ballFont.setPixelSize(12);
+    ballFont.setBold(true);
+    p->setFont(ballFont);
+    const QString ballMain = QString("BALL %1/%2").arg(curBall).arg(maxBalls);
+    const QRectF ballTextRect(rackBox.left() - 86.0, r.top() + 5.0, 80.0, 21.0);
+    p->setPen(QColor("#eef6ff"));
+    p->drawText(ballTextRect, Qt::AlignRight | Qt::AlignVCenter, ballMain);
+
+    // Remaining-balls / Extra-ball status pill directly below the ball rack!
+    const double statusY = r.top() + 30.0;
+    const bool lastBall = (ballsAfter == 0);
+    const QColor statusCol = (extra > 0) ? QColor("#FFD60A")
+                           : (lastBall ? QColor("#FF6B00") : cyan);
+    const QString statusTxt = (extra > 0)
+                                  ? QString("★ +%1 EXTRA • %2 LEFT").arg(extra).arg(ballsAfter)
+                                  : (lastBall ? QStringLiteral("LAST BALL!")
+                                              : QString("%1 BALL%2 LEFT").arg(ballsAfter).arg(ballsAfter == 1 ? "" : "S"));
+    QFont statusFont("monospace");
+    statusFont.setPixelSize(11);
+    statusFont.setBold(true);
+    p->setFont(statusFont);
+    const double statusW = std::max(108.0, QFontMetricsF(statusFont).horizontalAdvance(statusTxt) + 16.0);
+    const QRectF statusBox(rightX - statusW, statusY, statusW, 18.0);
+    p->setBrush(QColor(statusCol.red(), statusCol.green(), statusCol.blue(),
+                       (extra > 0 || lastBall) ? static_cast<int>(42 + 48 * pulse) : 28));
+    p->setPen(QPen(statusCol, (extra > 0 || lastBall) ? 1.5 : 1.1));
+    p->drawRoundedRect(statusBox, 3.5, 3.5);
+    p->setPen((extra > 0 && pulse > 0.5) ? QColor("#ffffff") : statusCol.lighter(122));
+    p->drawText(statusBox, Qt::AlignCenter, statusTxt);
+
+    // Era + Playfield Multiplier + Live MPH LED readout pills (clean row below status pill!).
+    p->setFont(tinyFont);
+    const double pillY = (r.height() >= 105.0) ? (r.top() + 53.0) : (r.top() + 50.0);
     auto drawLedBadge = [&](const QRectF &box, const QColor &col, const QString &text, bool lit) {
         p->setBrush(lit ? QColor(col.red(), col.green(), col.blue(), 42) : QColor("#121722"));
         p->setPen(QPen(col, 1.2));
@@ -552,8 +613,83 @@ void DmdDisplayItem::drawCutscene(QPainter *p, const QRectF &r, const QString &c
         p->drawLine(pivot, bob);
         p->setBrush(QColor("#ff3b30"));
         p->drawEllipse(bob, 6.5, 6.5);
+    } else if (clip == "extraball") {
+        // FULL-STAGE BIG BANG EXTRA BALL CELEBRATION!
+        // 1. Rotating golden/orange starburst rays sweeping across the entire DMD!
+        const QPointF burstCenter(stage.left() + 64.0, cy);
+        const int rays = 16;
+        for (int i = 0; i < rays; ++i) {
+            const double ang0 = t * 1.65 + (i * 2.0 * M_PI) / rays;
+            const double ang1 = ang0 + (M_PI / rays) * 0.72;
+            const double rayLen = stage.width() * 0.95;
+            QPolygonF wedge;
+            wedge << burstCenter
+                  << QPointF(burstCenter.x() + std::cos(ang0) * rayLen, burstCenter.y() + std::sin(ang0) * rayLen)
+                  << QPointF(burstCenter.x() + std::cos(ang1) * rayLen, burstCenter.y() + std::sin(ang1) * rayLen);
+            QColor rayCol = (i % 2 == 0) ? QColor("#FFD60A") : plasmaOrange;
+            rayCol.setAlpha(46);
+            p->setBrush(rayCol);
+            p->setPen(Qt::NoPen);
+            p->drawPolygon(wedge);
+        }
+
+        // 2. Expanding supernova shockwave rings + flying firework sparks!
+        for (int i = 0; i < 4; ++i) {
+            const double rad = std::fmod(t * 210.0 + i * 42.0, 165.0);
+            QColor rc = (i % 2 == 0) ? QColor("#FFD60A") : cyan;
+            rc.setAlphaF(qBound(0.0, 1.0 - rad / 165.0, 1.0));
+            p->setBrush(Qt::NoBrush);
+            p->setPen(QPen(rc, 2.8));
+            p->drawEllipse(burstCenter, rad, rad * 0.72);
+        }
+        for (int s = 0; s < 14; ++s) {
+            const double ang = s * (2.0 * M_PI / 14.0) + 0.25;
+            const double dist = std::fmod(t * (170.0 + (s % 3) * 45.0) + s * 17.0, 145.0);
+            const double px = burstCenter.x() + std::cos(ang) * dist;
+            const double py = burstCenter.y() + std::sin(ang) * dist * 0.62;
+            QColor sc = (s % 3 == 0) ? QColor("#ffffff") : ((s % 3 == 1) ? QColor("#FFD60A") : cyan);
+            sc.setAlphaF(qBound(0.0, 1.0 - dist / 145.0, 1.0));
+            p->setBrush(sc);
+            p->setPen(Qt::NoPen);
+            p->drawEllipse(QPointF(px, py), 3.0, 3.0);
+        }
+
+        // 3. Oversized gleaming 3D Chrome Extra Pinball popping in with golden aura!
+        const double pop = (t < 0.16) ? (0.45 + 0.85 * (t / 0.16)) : (1.0 + 0.08 * std::sin(t * 18.0));
+        const double br = 19.0 * pop;
+        QRadialGradient aura(burstCenter, br * 1.9);
+        aura.setColorAt(0.0, QColor(255, 224, 71, 215));
+        aura.setColorAt(0.55, QColor(255, 122, 0, 110));
+        aura.setColorAt(1.0, Qt::transparent);
+        p->setBrush(aura);
+        p->setPen(Qt::NoPen);
+        p->drawEllipse(burstCenter, br * 1.9, br * 1.9);
+
+        QRadialGradient ballG(burstCenter.x() - br * 0.35, burstCenter.y() - br * 0.35, br * 1.25);
+        ballG.setColorAt(0.0, QColor("#ffffff"));
+        ballG.setColorAt(0.38, QColor("#FFE875"));
+        ballG.setColorAt(0.75, QColor("#FF9B1A"));
+        ballG.setColorAt(1.0, QColor("#662800"));
+        p->setBrush(ballG);
+        p->setPen(QPen(QColor("#ffffff"), 1.8));
+        p->drawEllipse(burstCenter, br, br);
+
+        QFont bf("monospace");
+        bf.setPixelSize(11);
+        bf.setBold(true);
+        p->setFont(bf);
+        p->setPen(QColor("#1a0c00"));
+        p->drawText(QRectF(burstCenter.x() - br, burstCenter.y() - 9.0, br * 2.0, 18.0),
+                    Qt::AlignCenter, QStringLiteral("+1"));
+
+        // 4. Initial white-gold BIG BANG flash!
+        if (t < 0.16) {
+            QColor bang("#FFF4B8");
+            bang.setAlphaF((1.0 - t / 0.16) * 0.72);
+            p->fillRect(stage, bang);
+        }
     } else {
-        // "overdrive" / "extraball": Expanding Flux Y-Core Starburst!
+        // "overdrive": Expanding Flux Y-Core Starburst!
         const QPointF fc(stage.left() + 64.0, cy);
         for (int i = 0; i < 4; ++i) {
             const double rad = std::fmod(t * 95.0 + i * 18.0, 68.0);
@@ -584,27 +720,31 @@ void DmdDisplayItem::drawCutscene(QPainter *p, const QRectF &r, const QString &c
     p->setPen(Qt::NoPen);
     p->drawRoundedRect(textBox.adjusted(-4.0, 0.0, 2.0, 0.0), 4.0, 4.0);
 
-    const bool blink = std::sin(t * 16.0) > -0.35;
+    const bool isExtraBang = (clip == "extraball");
+    const bool blink = std::sin(t * (isExtraBang ? 22.0 : 16.0)) > -0.35;
     QFont hf("monospace");
-    hf.setPixelSize(m_backend->dmdTitle().size() > 22 ? 13 : 16);
+    hf.setPixelSize(isExtraBang ? 21 : (m_backend->dmdTitle().size() > 22 ? 13 : 16));
     hf.setBold(true);
     p->setFont(hf);
     const QColor headCol = (clip == "tilt") ? QColor("#ff453a")
+                         : isExtraBang ? (blink ? QColor("#FFD60A") : QColor("#ffffff"))
                          : (clip == "warp" || clip == "multiball") ? (blink ? cyan : QColor("#ffffff"))
                                                                    : (blink ? amber : QColor("#ffffff"));
-    p->setPen(QColor(headCol.red(), headCol.green(), headCol.blue(), 110));
-    p->drawText(QRectF(textBox.left() + 1.0, textBox.top() + 5.0, textBox.width(), 24.0),
+    const double headH = isExtraBang ? 32.0 : 24.0;
+    const double headTop = isExtraBang ? (textBox.center().y() - 25.0) : (textBox.top() + 4.0);
+    p->setPen(QColor(headCol.red(), headCol.green(), headCol.blue(), isExtraBang ? 155 : 110));
+    p->drawText(QRectF(textBox.left() + 1.0, headTop + 1.5, textBox.width(), headH),
                 Qt::AlignCenter, m_backend->dmdTitle());
     p->setPen(headCol);
-    p->drawText(QRectF(textBox.left(), textBox.top() + 4.0, textBox.width(), 24.0),
+    p->drawText(QRectF(textBox.left(), headTop, textBox.width(), headH),
                 Qt::AlignCenter, m_backend->dmdTitle());
 
     QFont sf("monospace");
-    sf.setPixelSize(11);
+    sf.setPixelSize(isExtraBang ? 13 : 11);
     sf.setBold(true);
     p->setFont(sf);
-    p->setPen(QColor("#e8f2ff"));
-    p->drawText(QRectF(textBox.left(), textBox.top() + 28.0, textBox.width(), 20.0),
+    p->setPen(isExtraBang ? cyan.lighter(120) : QColor("#e8f2ff"));
+    p->drawText(QRectF(textBox.left(), headTop + headH + 1.0, textBox.width(), 22.0),
                 Qt::AlignCenter, m_backend->dmdSubtitle());
 
     drawTopMiniHud(p, r, amber, cyan);

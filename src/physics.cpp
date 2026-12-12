@@ -263,9 +263,10 @@ void PinballPhysics::buildGeometry() {
 
     // Inlane guide rails meet the top surface of the conic flipper hubs cleanly
     // with zero step/lip so balls glide fast and smoothly right onto the blades;
-    // firmer steel restitution (0.32) prevents high-speed shots from dying dead in the V-cradle.
-    m_walls.append({{54.0, 793.0}, {138.0, 869.0}, 0.32});
-    m_walls.append({{450.0, 793.0}, {366.0, 869.0}, 0.32});
+    // crisp stainless-steel restitution (0.48) preserves momentum through the V-corner
+    // so high-speed shots carry up and over a held-up flipper instead of dying dead.
+    m_walls.append({{54.0, 793.0}, {138.0, 869.0}, 0.48});
+    m_walls.append({{450.0, 793.0}, {366.0, 869.0}, 0.48});
 
     // Lower apron walls guiding outlane drains cleanly into the trough.
     m_walls.append({{18.0, 842.0}, {154.0, 938.0}, 0.24});
@@ -273,14 +274,14 @@ void PinballPhysics::buildGeometry() {
     m_walls.append({{486.0, 842.0}, {350.0, 938.0}, 0.24});
     m_walls.append({{350.0, 938.0}, {322.0, 996.0}, 0.24});
 
-    // Left Slingshot triangle (diagonal face is active kicker).
-    m_walls.append({{92.0, 694.0}, {92.0, 786.0}, 0.30});
-    m_walls.append({{92.0, 786.0}, {140.0, 822.0}, 0.30});
+    // Left Slingshot triangle (diagonal face is active kicker; rubber-clad side/bottom skirts 0.56).
+    m_walls.append({{92.0, 694.0}, {92.0, 786.0}, 0.56});
+    m_walls.append({{92.0, 786.0}, {140.0, 822.0}, 0.56});
     m_walls.append({{92.0, 694.0}, {140.0, 822.0}, 0.58, true, 0});
 
-    // Right Slingshot triangle (diagonal face is active kicker).
-    m_walls.append({{412.0, 694.0}, {412.0, 786.0}, 0.30});
-    m_walls.append({{412.0, 786.0}, {364.0, 822.0}, 0.30});
+    // Right Slingshot triangle (diagonal face is active kicker; rubber-clad side/bottom skirts 0.56).
+    m_walls.append({{412.0, 694.0}, {412.0, 786.0}, 0.56});
+    m_walls.append({{412.0, 786.0}, {364.0, 822.0}, 0.56});
     m_walls.append({{412.0, 694.0}, {364.0, 822.0}, 0.58, true, 1});
 
     // Conic Pinball Flippers spaced cleanly around the rubber Center Drain Post
@@ -767,6 +768,26 @@ void PinballPhysics::resolveWallCollision(PinballBall &ball, const WallSegment &
                 const double bankSpd = std::max(980.0, std::hypot(ball.vx, ball.vy) * 1.15);
                 ball.vx = qBound(-30.0, ball.vx * 0.10, 28.0);
                 ball.vy = -bankSpd;
+            } else {
+                // Curved stainless-steel inlane throat: if a high-speed ball slams into the
+                // inlane V-corner while the adjacent bottom flipper is held UP, real steel
+                // inertia redirects it back UP and OVER the lifted flipper instead of dying!
+                const bool isLeftInlane = (wall.a == QPointF(54.0, 793.0) && wall.b == QPointF(138.0, 869.0));
+                const bool isRightInlane = (wall.a == QPointF(450.0, 793.0) && wall.b == QPointF(366.0, 869.0));
+                if ((isLeftInlane && m_flippers.size() > 0 && m_flippers[0].pressed &&
+                     std::abs(m_flippers[0].activeAngle - m_flippers[0].angle) < 0.25) ||
+                    (isRightInlane && m_flippers.size() > 1 && m_flippers[1].pressed &&
+                     std::abs(m_flippers[1].activeAngle - m_flippers[1].angle) < 0.25)) {
+                    const double postSpd = std::hypot(ball.vx, ball.vy);
+                    if (impactSpeed > 180.0 || postSpd > 300.0) {
+                        const Flipper &adj = m_flippers[isLeftInlane ? 0 : 1];
+                        const double upX = std::cos(adj.angle);
+                        const double upY = std::sin(adj.angle);
+                        const double carrySpd = qBound(400.0, std::max(impactSpeed * 1.15, postSpd * 0.92), 540.0);
+                        ball.vx = upX * carrySpd;
+                        ball.vy = upY * carrySpd - 35.0;
+                    }
+                }
             }
             if (impactSpeed > 260.0) {
                 emitSparks(cx, cy, 4, 140.0, false);
@@ -875,14 +896,16 @@ void PinballPhysics::resolveFlipperCollision(PinballBall &ball, const Flipper &f
             //    - Low normal impacts (< 90 px/s: gentle settles & drop-catches) stay planted
             //      with zero bounce so deliberate traps feel clean and earned.
             //    - Medium/high-speed impacts rebound decisively AND preserve rolling inertia!
-            const double preSpeed = std::hypot(ball.vx, ball.vy);
+            const double preVx = ball.vx;
+            const double preVy = ball.vy;
+            const double preSpeed = std::hypot(preVx, preVy);
             const double impactSpeed = -relVn;
             double restitution = 0.0;
             if (impactSpeed >= 520.0) {
-                restitution = 0.48;
+                restitution = 0.46;
             } else if (impactSpeed >= 220.0) {
                 const double u = (impactSpeed - 220.0) / 300.0;
-                restitution = 0.14 + 0.34 * u;
+                restitution = 0.14 + 0.32 * u;
             } else if (impactSpeed >= 90.0) {
                 const double u = (impactSpeed - 90.0) / 130.0;
                 restitution = 0.14 * u * u;
@@ -910,21 +933,33 @@ void PinballPhysics::resolveFlipperCollision(PinballBall &ball, const Flipper &f
             ball.vy += jt * ty;
             ball.omega -= (2.5 / ball.radius) * jt;
 
-            // High-speed balls arriving at a stationary held-up bottom flipper cannot dead-stop in
-            // the cradle pocket: conserve ~72% of heavy steel rolling inertia up along the raised
-            // blade (without canceling a mid-blade normal rebound!) so fast balls roll right up
-            // and off the tip into play unless you absorb momentum with a live/drop catch!
-            if (flipper.pressed && std::abs(flipper.angularVelocity) < 0.8 &&
-                (flipper.id == 0 || flipper.id == 1) && preSpeed > 340.0 && impactSpeed > 90.0) {
+            // High-speed heavy-steel inertia over a lifted bottom flipper:
+            // Simply holding a flipper up cannot dead-stop a fast ball! Any high-speed
+            // arrival (> 320 px/s) carries rolling momentum UP AND OVER the lifted flipper
+            // and continues off the tip into play (without trapping in the slingshot/inlane
+            // V-pocket). Slow balls (<= 285 px/s) and intentional drop-catches still cradle cleanly.
+            if (flipper.pressed && std::abs(flipper.activeAngle - flipper.angle) < 0.25 &&
+                (flipper.id == 0 || flipper.id == 1) && preSpeed > 320.0 && impactSpeed > 80.0) {
                 const double upDirX = std::cos(flipper.angle);
                 const double upDirY = std::sin(flipper.angle);
                 const double curUpSpeed = ball.vx * upDirX + ball.vy * upDirY;
-                if (t < 0.45 || curUpSpeed >= -25.0) {
-                    const double carryMin = qBound(240.0, preSpeed * 0.72, 480.0);
+                // Only skip when a ball arrives moving sharply DOWN-INWARD along the blade
+                // from the far side (that shot sweeps into the steel inlane throat and rebounds out!).
+                const bool sharpCrossIntoPocket = (t >= 0.45 && preVx * upDirX < -160.0);
+                if (!sharpCrossIntoPocket) {
+                    const double carryMin = qBound(385.0, preSpeed * 0.78, 520.0);
                     if (curUpSpeed < carryMin) {
                         const double boost = carryMin - curUpSpeed;
                         ball.vx += upDirX * boost;
                         ball.vy += upDirY * boost;
+                    }
+                    // Keep bounce restrained (less bouncy, more forward rolling carry!).
+                    const double outVn = ball.vx * nx + ball.vy * ny;
+                    const double maxNormalPop = (t < 0.45) ? 145.0 : 210.0;
+                    if (outVn > maxNormalPop) {
+                        const double trim = outVn - maxNormalPop;
+                        ball.vx -= nx * trim;
+                        ball.vy -= ny * trim;
                     }
                 }
             }

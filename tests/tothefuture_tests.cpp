@@ -372,7 +372,7 @@ private slots:
         QCOMPARE(backend.playfieldMultiplier(), prevTableMult + 1);
         QCOMPARE(backend.bonusMultiplier(), prevBonusMult + 1);
         QVERIFY(backend.score() >= beforeSeq + 300000);
-        QVERIFY(backend.dmdClip() == "sequence" || backend.dmdClip() == "chapter");
+        QVERIFY(backend.dmdClip() == "sequence" || backend.dmdClip() == "chapter" || backend.dmdClip() == "extraball");
         QVERIFY(backend.dmdTimer() > 2.5);
     }
 
@@ -1563,6 +1563,91 @@ private slots:
         QCOMPARE(translator.translate("Main", "%n balls", nullptr, 25), QString("%n шаров"));
         QCOMPARE(Translator::pluralCategory("ar", 11), QString("many"));
         QCOMPARE(Translator::pluralCategory("ja", 1), QString("other"));
+    }
+
+    void highSpeedBallsRunOverLiftedFlipperInsteadOfStopping() {
+        // High-speed playfield drops & diagonal shots onto an already-lifted flipper
+        // MUST carry over the raised blade past the tip (x > 224) instead of dead-stopping
+        // in the cradle pocket, while a gentle low-speed trickle still cradles cleanly.
+        struct Case { const char *name; double x, y, vx, vy; };
+        const Case fastCases[] = {
+            {"Drop fast t=0.40", 172.0, 810.0, 0.0, 750.0},
+            {"Drop fast t=0.55", 182.0, 815.0, 0.0, 620.0},
+            {"Drop fast t=0.80", 199.0, 805.0, 0.0, 620.0},
+            {"Diag fast mid",    160.0, 740.0, 150.0, 500.0},
+            {"Diag fast sling",  240.0, 750.0, -260.0, 480.0},
+        };
+        for (const auto &c : fastCases) {
+            PinballPhysics phys;
+            phys.setLeftFlipper(true);
+            for (int i = 0; i < 15; ++i)
+                phys.step(1.0 / 60.0);
+            PinballBall b;
+            b.id = 1;
+            b.x = c.x;
+            b.y = c.y;
+            b.vx = c.vx;
+            b.vy = c.vy;
+            b.inPlungerLane = false;
+            phys.mutableBalls().append(b);
+
+            double maxX = 0.0;
+            int cradleStoppedFrames = 0;
+            bool stoppedInCradle = false;
+            for (int f = 0; f < 90; ++f) {
+                phys.step(1.0 / 60.0);
+                if (phys.balls().isEmpty())
+                    break;
+                const auto &cur = phys.balls().first();
+                maxX = std::max(maxX, cur.x);
+                if (cur.x < 180.0 && cur.y > 820.0 && std::hypot(cur.vx, cur.vy) < 65.0)
+                    cradleStoppedFrames++;
+                else
+                    cradleStoppedFrames = 0;
+                if (cradleStoppedFrames >= 8)
+                    stoppedInCradle = true;
+            }
+            QVERIFY2(maxX > 224.0 && !stoppedInCradle,
+                     qPrintable(QString("%1 stopped on lifted flipper! maxX=%2 stopped=%3")
+                                    .arg(c.name).arg(maxX).arg(stoppedInCradle)));
+        }
+    }
+
+    void extraBallTriggersBigBangCelebration() {
+        QTemporaryDir dir;
+        Backend backend(dir.filePath("scores.json"), dir.filePath("audio"), false);
+        backend.startGame();
+        QCOMPARE(backend.extraBalls(), 0);
+
+        // Push score past the 1,000,000 extra-ball milestone via ramp/jackpot events.
+        for (int i = 0; i < 40 && backend.extraBalls() == 0; ++i)
+            backend.handlePhysicsEvent({PhysicsEventType::CybertruckRampShot, 0, 88.0, 380.0, 900.0});
+
+        QCOMPARE(backend.extraBalls(), 1);
+        QCOMPARE(backend.dmdClip(), QString("extraball"));
+        QVERIFY(backend.dmdTimer() >= 4.0);
+        QVERIFY(backend.lightningFlash() > 0.8);
+        QVERIFY(backend.timeJumpFlash() > 0.8);
+        QVERIFY(backend.bannerTitle().contains("EXTRA BALL"));
+    }
+
+    void kickbackSaveAppliesModestScorePenaltyAndClampsAtZero() {
+        QTemporaryDir dir;
+        Backend backend(dir.filePath("scores.json"), dir.filePath("audio"), false);
+        backend.startGame();
+
+        // 1. Score at 0 must clamp cleanly at 0 (never negative!).
+        backend.handlePhysicsEvent({PhysicsEventType::KickbackSaved, 0, 36.0, 815.0, 400.0});
+        QCOMPARE(backend.score(), 0.0);
+
+        // 2. Earn some points, then trigger left-channel Kickback Save -> modest -25,000 penalty!
+        for (int i = 0; i < 3; ++i)
+            backend.handlePhysicsEvent({PhysicsEventType::CybertruckRampShot, 0, 88.0, 380.0, 720.0});
+        const double before = backend.score();
+        QVERIFY(before >= 60000.0);
+        backend.handlePhysicsEvent({PhysicsEventType::KickbackSaved, 0, 36.0, 815.0, 400.0});
+        QCOMPARE(backend.score(), before - 25000.0);
+        QVERIFY(backend.bannerSubtitle().contains("Save Penalty"));
     }
 
 private:
