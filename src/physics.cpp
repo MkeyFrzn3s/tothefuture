@@ -113,8 +113,12 @@ void PinballPhysics::buildGeometry() {
     }
 
     // Upper-left orbit inner guide separates the 88 MPH Speed Trap lane from
-    // the top rollovers while leaving a wide-open (>45px) highway above the Clock Tower.
-    addArcWalls({160.0, 248.0}, 92.0, 118.0, -152.0, -110.0, 10, 0.34);
+    // the Clock Tower and bridges smoothly into the F-L-X entry divider (164, 104)
+    // so clockwise loops never leak out beside the clock: weak shots carry over into
+    // F-L-X while strong shots wrap cleanly all the way around the top arch!
+    addArcWalls({160.0, 248.0}, 92.0, 118.0, -152.0, -110.0, 10, 0.30);
+    m_walls.append({{128.5, 137.1}, {148.0, 121.0}, 0.22});
+    m_walls.append({{148.0, 121.0}, {164.0, 104.0}, 0.22});
 
     // Top-left one-way arch gate (authentic Williams/Stern rollover gate!):
     // Left Orbit flipper shots pass freely up-right into F-L-X, while launched
@@ -263,12 +267,12 @@ void PinballPhysics::buildGeometry() {
     m_walls.append({{54.0, 736.0}, {54.0, 780.0}, 0.06});
     m_walls.append({{54.0, 780.0}, {66.0, 804.0}, 0.02});
     m_walls.append({{66.0, 804.0}, {96.0, 833.5}, 0.02});
-    m_walls.append({{96.0, 833.5}, {138.0, 863.3}, 0.02});
+    m_walls.append({{96.0, 833.5}, {142.0, 866.2}, 0.02});
 
     m_walls.append({{450.0, 694.0}, {450.0, 780.0}, 0.06});
     m_walls.append({{450.0, 780.0}, {438.0, 804.0}, 0.02});
     m_walls.append({{438.0, 804.0}, {408.0, 833.5}, 0.02});
-    m_walls.append({{408.0, 833.5}, {366.0, 863.3}, 0.02});
+    m_walls.append({{408.0, 833.5}, {362.0, 866.2}, 0.02});
 
     // Lower apron walls guiding outlane drains cleanly into the trough.
     m_walls.append({{18.0, 842.0}, {154.0, 938.0}, 0.20});
@@ -549,10 +553,22 @@ bool PinballPhysics::releasePlunger(double strength) {
 
     // Begin physical upward spring return of the plunger striker head; a ball
     // is launched ONLY if it physically contacts the rising striker tip!
-    // Long 92px plunger stroke + high-tension spring rips powerfully up the
-    // shooter lane and around the upper arch across F, L, and X.
+    // Authentic progressive spring curve with a tactile short-plunge sweet spot:
+    //   - Very weak pull (~0.06..0.30): stalls in the shooter lane & returns to plunger.
+    //   - Short plunge   (~0.36..0.56): clears the top gate, drops before F-L-X onto right side!
+    //   - Strong / full  (~0.62..1.00): climbs over the top arch across F, L, and X!
     m_plungerLaunchPower = power;
-    m_plungerVel = -(1260.0 + power * 720.0);
+    double speed = 560.0;
+    if (power <= 0.30) {
+        speed = 560.0 + (power / 0.30) * 380.0;              // 560 -> 940 (returns to plunger)
+    } else if (power <= 0.56) {
+        const double u = (power - 0.30) / 0.26;
+        speed = 940.0 + u * 200.0;                           // 940 -> 1140 (smooth short-plunge window!)
+    } else {
+        const double u = (power - 0.56) / 0.44;
+        speed = 1140.0 + u * 820.0;                          // 1140 -> 1960 (full arch -> F-L-X!)
+    }
+    m_plungerVel = -speed;
     m_plungerSnapping = true;
     return true;
 }
@@ -685,8 +701,17 @@ void PinballPhysics::resolveWallCollision(PinballBall &ball, const WallSegment &
 
     // One-way gates allow balls traveling in the pass direction to slip straight through.
     if (wall.oneWay) {
-        if (dot(ball.vx, ball.vy, wall.passNormal.x(), wall.passNormal.y()) > 0.0)
+        if (dot(ball.vx, ball.vy, wall.passNormal.x(), wall.passNormal.y()) > 0.0) {
+            // Top-left spring-wire flapper gate adds subtle realistic wire-flap drag on
+            // clockwise loops so weak/medium shots lose just enough speed to drop into
+            // F-L-X while strong shots still blast all the way around the top arch!
+            if (ball.y < 115.0 && ball.x < 190.0 && ball.vx > 120.0) {
+                const double dragFactor = std::pow(0.962, dt * 60.0 * 4.0);
+                ball.vx *= dragFactor;
+                ball.vy *= dragFactor;
+            }
             return;
+        }
     }
 
     const double dist = std::sqrt(distSq);
@@ -852,8 +877,14 @@ void PinballPhysics::resolveFlipperCollision(PinballBall &ball, const Flipper &f
             // Blend 80% precision conic-tip aim with 20% rubber-cushioned reflected physics
             // so clean shots climb all the way into the upper Time Sector & F-L-X lanes!
             const double rawImpulse = -1.42 * relVn;
-            const double physVx = ball.vx + rawImpulse * nx + surfVx * 0.24;
+            double physVx = ball.vx + rawImpulse * nx + surfVx * 0.24;
             const double physVy = ball.vy + rawImpulse * ny + surfVy * 0.24;
+            // Prevent early flips right at the round bottom-flipper hub cheek from kicking
+            // an inlane ball backwards into the channel!
+            if (flipper.id == 0 && t < 0.08 && nx < -0.20)
+                physVx = std::max(0.0, physVx);
+            else if (flipper.id == 1 && t < 0.08 && nx > 0.20)
+                physVx = std::min(0.0, physVx);
 
             ball.vx = std::cos(shotRad) * speed * 0.80 + physVx * 0.20;
             ball.vy = std::sin(shotRad) * speed * 0.80 + physVy * 0.20;
@@ -896,6 +927,13 @@ void PinballPhysics::resolveFlipperCollision(PinballBall &ball, const Flipper &f
             const double surfX = std::cos(surfAngle);
             const double surfY = std::sin(surfAngle);
             const double preDotSurf = preSpeed > 1e-6 ? ((preVx * surfX + preVy * surfY) / preSpeed) : 1.0;
+            // Inlane-to-hub collar guard: on a real table the steel inlane guide sits flush
+            // over the back cheek of the round bottom-flipper hub, so a ball coming down the
+            // channel NEVER bounces backwards off the round hub cheek!
+            const bool backHubCheekHit = (flipper.id == 0 || flipper.id == 1) && t <= 0.08 &&
+                                         impactSpeed > 30.0 && ny < 0.18 &&
+                                         (flipper.id == 0 ? (nx < 0.08) : (nx > -0.08)) &&
+                                         (preVx * upDirX >= -40.0);
             // Trigger ONCE on the angled channel-to-lifted-flipper hub turn (preDotSurf < 0.80),
             // NEVER repeatedly once the ball is already aligned and rolling along the blade!
             const bool channelFlowOntoLifted = liftedBottom && t < 0.42 &&
@@ -911,6 +949,15 @@ void PinballPhysics::resolveFlipperCollision(PinballBall &ball, const Flipper &f
                 const double flowSpeed = preSpeed * 0.52;
                 ball.vx = surfX * flowSpeed;
                 ball.vy = surfY * flowSpeed;
+                const double tx = -ny;
+                const double ty = nx;
+                ball.omega = (ball.vx * tx + ball.vy * ty) / ball.radius;
+            } else if (backHubCheekHit) {
+                // Smooth flush steel-collar deflection: glide forward onto the top of the flipper
+                // blade instead of rebounding backwards up the inlane channel!
+                const double glideSpeed = preSpeed * (liftedBottom ? 0.52 : 0.78);
+                ball.vx = surfX * glideSpeed;
+                ball.vy = surfY * glideSpeed;
                 const double tx = -ny;
                 const double ty = nx;
                 ball.omega = (ball.vx * tx + ball.vy * ty) / ball.radius;
@@ -1128,10 +1175,14 @@ void PinballPhysics::stepBallPhysics(PinballBall &ball, double dt, QVector<Physi
         if (ball.y + ball.radius >= contactY) {
             ball.y = contactY - ball.radius;
             if (m_plungerSnapping && m_plungerVel < -120.0) {
-                // Realistic mechanical spring-release speed & slight lane angle variance
-                // so repeated plunges naturally explore F, L, and X skill-shot lanes.
-                ball.vy = m_plungerVel + (randUnit() - 0.5) * 260.0;
-                ball.vx = (randUnit() - 0.5) * 52.0;
+                // Realistic mechanical spring-release speed & power-scaled variance:
+                // weak & short pulls stay accurate, while strong/full plunges keep
+                // lively mechanical scatter across F, L, and X skill-shot lanes.
+                const double jitterSpan = (m_plungerLaunchPower < 0.58)
+                                              ? 28.0
+                                              : (60.0 + (m_plungerLaunchPower - 0.58) * 440.0);
+                ball.vy = m_plungerVel + (randUnit() - 0.5) * jitterSpan;
+                ball.vx = (randUnit() - 0.5) * (14.0 + m_plungerLaunchPower * 36.0);
                 emitSparks(ball.x, contactY, 10, 220.0, true);
                 events.append({PhysicsEventType::PlungerStrike, ball.id, ball.x, contactY, m_plungerLaunchPower});
                 // Striker transfers its momentum into the ball and recoils slightly.

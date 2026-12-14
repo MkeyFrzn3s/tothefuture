@@ -1784,6 +1784,115 @@ private slots:
         QVERIFY(backend.bannerSubtitle().contains("Save Penalty"));
     }
 
+    void plungerWeakReturnsShortPlungeDropsBeforeFlxAndFullReachesFlx() {
+        auto launchAndObserve = [](double pull) {
+            PinballPhysics phys;
+            phys.spawnBallInPlunger();
+            phys.setPlungerAnalog(pull);
+            for (int s = 0; s < 30; ++s)
+                phys.step(1.0 / 60.0);
+            phys.releasePlunger(pull);
+            bool exited = false, hitFlx = false;
+            for (int f = 0; f < 220; ++f) {
+                for (const auto &ev : phys.step(1.0 / 60.0)) {
+                    if (ev.type == PhysicsEventType::BallLaunched)
+                        exited = true;
+                    if (ev.type == PhysicsEventType::RolloverHit)
+                        hitFlx = true;
+                }
+            }
+            return std::tuple{exited, hitFlx, phys.hasBallInPlunger()};
+        };
+
+        // 1. Very weak pull must NOT leave the shooter lane — it falls back onto the plunger.
+        {
+            const auto [exited, hitFlx, stillInLane] = launchAndObserve(0.22);
+            QVERIFY2(!exited && !hitFlx && stillInLane,
+                     qPrintable(QString("Weak pull (22%) escaped shooter lane! exited=%1 inLane=%2")
+                                    .arg(exited).arg(stillInLane)));
+        }
+
+        // 2. Short plunge (~48%) clears the shooter gate but drops before reaching F-L-X.
+        {
+            const auto [exited, hitFlx, stillInLane] = launchAndObserve(0.48);
+            QVERIFY2(exited && !hitFlx && !stillInLane,
+                     qPrintable(QString("Short plunge (48%) did not drop before F-L-X! exited=%1 flx=%2")
+                                    .arg(exited).arg(hitFlx)));
+        }
+
+        // 3. Strong pull (~85%) climbs over the top arch into F-L-X.
+        {
+            const auto [exited, hitFlx, stillInLane] = launchAndObserve(0.85);
+            QVERIFY2(exited && hitFlx && !stillInLane,
+                     qPrintable(QString("Strong plunge (85%) failed to reach F-L-X! exited=%1 flx=%2")
+                                    .arg(exited).arg(hitFlx)));
+        }
+    }
+
+    void clockwiseOrbitWeakDropsIntoFlxAndStrongLoopsAround() {
+        auto runClockwise = [](double vy0) {
+            PinballPhysics phys;
+            PinballBall b;
+            b.id = 1;
+            b.x = 38.0;
+            b.y = 280.0;
+            b.vx = 0.0;
+            b.vy = vy0;
+            b.inPlungerLane = false;
+            phys.mutableBalls().append(b);
+            bool hitFlx = false, fullLoop = false;
+            for (int f = 0; f < 160; ++f) {
+                for (const auto &ev : phys.step(1.0 / 60.0)) {
+                    if (ev.type == PhysicsEventType::RolloverHit)
+                        hitFlx = true;
+                    if (ev.type == PhysicsEventType::FullOrbitLoop)
+                        fullLoop = true;
+                }
+            }
+            return std::pair{hitFlx, fullLoop};
+        };
+
+        // Weak clockwise orbit passes over the closed clock bridge and drops into F-L-X.
+        const auto [weakFlx, weakLoop] = runClockwise(-720.0);
+        QVERIFY2(weakFlx && !weakLoop,
+                 qPrintable(QString("Weak clockwise loop should drop into F-L-X! flx=%1 loop=%2")
+                                .arg(weakFlx).arg(weakLoop)));
+
+        // Strong clockwise orbit has enough speed to wrap all the way around.
+        const auto [strongFlx, strongLoop] = runClockwise(-1100.0);
+        QVERIFY2(strongLoop && !strongFlx,
+                 qPrintable(QString("Strong clockwise loop should complete full loop! flx=%1 loop=%2")
+                                .arg(strongFlx).arg(strongLoop)));
+    }
+
+    void inlaneBallNeverBouncesBackwardOffFlipperHub() {
+        for (bool rightSide : {false, true}) {
+            PinballPhysics phys;
+            PinballBall b;
+            b.id = 1;
+            b.x = rightSide ? 364.0 : 140.0;
+            b.y = 832.0;
+            b.vx = rightSide ? -60.0 : 60.0;
+            b.vy = 480.0;
+            b.inPlungerLane = false;
+            phys.mutableBalls().append(b);
+
+            bool bouncedBack = false;
+            for (int f = 0; f < 16; ++f) {
+                phys.step(1.0 / 60.0);
+                if (phys.balls().isEmpty())
+                    break;
+                const auto &c = phys.balls().first();
+                if (!rightSide && c.vx < -10.0)
+                    bouncedBack = true;
+                if (rightSide && c.vx > 10.0)
+                    bouncedBack = true;
+            }
+            QVERIFY2(!bouncedBack,
+                     qPrintable(QString("Inlane ball bounced backwards off flipper hub! side=%1").arg(rightSide)));
+        }
+    }
+
 private:
     static void write(const QString &path, const QByteArray &contents) {
         QFile file(path);
